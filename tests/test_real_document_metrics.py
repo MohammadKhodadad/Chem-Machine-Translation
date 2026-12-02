@@ -120,6 +120,52 @@ def test_sentalign_summary_separates_recovered_scores_from_changed_missingness()
         assert item["audited_case_count"] == 0
 
 
+@pytest.mark.parametrize("mutation", [None, "incomplete", "changed_text"])
+def test_manual_review_export_preserves_original_links_and_text(mutation):
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from export_sentalign_manual_review import render_review, select_samples
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    from chem_machine_translation.evaluation.aligned_comet import SpacySentenceSegmenter
+
+    report_path = Path("reports/real_document_metrics/sentalign_three_per_language_20261124.json")
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    segmenter = SpacySentenceSegmenter({})
+    if mutation == "incomplete":
+        report["completed"] = False
+        with pytest.raises(ValueError, match="must be completed"):
+            select_samples(report, segmenter)
+        return
+    if mutation == "changed_text":
+        report["results"][0]["source_text"] += " changed"
+        with pytest.raises(ValueError, match="text hash differs"):
+            select_samples(report, segmenter)
+        return
+    samples = select_samples(report, segmenter)
+    assert len(samples) == len({sample["direction"] for sample in samples}) == 10
+    assert {sample["target_language"] for sample in samples} == {
+        "de", "en", "es", "fr", "ja", "pt", "ru", "zh",
+    }
+    assert any(len(sample["source_indices"]) > 1 for sample in samples)
+    assert any(len(sample["target_indices"]) > 1 for sample in samples)
+    rendered = render_review(samples, report_path, "test-checksum")
+    rows = {row["case_id"]: row for row in report["results"]}
+    for sample in samples:
+        row = rows[sample["case_id"]]
+        link = row["filtered_details"]["config"]["source_alignment"]["links"][sample["link_index"]]
+        assert sample["source_indices"] == link["trg"]
+        assert sample["target_indices"] == link["src"]
+        for side, field, language in (("source", "source_text", row["source_language"]),
+                                      ("target", "reference_text", row["target_language"])):
+            sentences = segmenter.segment(row[field], language)
+            assert sample[f"{side}_segments"] == [
+                sentences[index] for index in sample[f"{side}_indices"]
+            ]
+            assert all(text in rendered for text in sample[f"{side}_segments"])
+    assert rendered.count("### Manual Review") == 10
+
+
 def test_real_variants_use_only_reference_and_real_donor_sentences():
     document = {"id": "one", "dataset": "patents", "target_language": "de",
                 "reference": "a\nb\nc\nd", "reference_sentences": ["a", "b", "c", "d"]}
