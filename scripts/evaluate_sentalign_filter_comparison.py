@@ -5,7 +5,7 @@ import json
 import math
 import time
 from collections import defaultdict
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -13,6 +13,249 @@ from pathlib import Path
 from evaluate_parallel_manifest import ParallelRowsLoader
 
 SIDES = ("source", "reference", "prediction")
+
+
+def alignment_inputs(row, segmenter):
+    inputs = {}
+    for side, language in (("source", row["source_language"]),
+                           ("reference", row["target_language"])):
+        text = row[f"{side}_text"]
+        if row[side] != language + ":" + sha256(text.encode("utf-8")).hexdigest():
+            raise ValueError(f"Saved text hash differs for {row['case_id']}/{side}.")
+        spans, previous_end = [], 0
+        for sentence in segmenter.segment(text, language):
+            start = text.find(sentence, previous_end)
+            if not sentence.strip() or start < 0 or text[previous_end:start].strip():
+                raise ValueError("Segmentation must preserve original text and sentence order.")
+            previous_end = start + len(sentence)
+            spans.append({"text": sentence, "start": start, "end": previous_end})
+        if text[previous_end:].strip():
+            raise ValueError("Segmentation must preserve original text and sentence order.")
+        inputs[side] = spans
+    return inputs
+
+
+def describe_alignment(inputs, links):
+    summary = {"paired_links": sum(bool(link["src"] and link["trg"]) for link in links)}
+    summary["merged_links"] = sum(
+        bool(link["src"] and link["trg"])
+        and (len(link["src"]) > 1 or len(link["trg"]) > 1) for link in links
+    )
+    for side, indices_key in (("source", "trg"), ("reference", "src")):
+        indices = [index for link in links for index in link[indices_key]]
+        if sorted(indices) != list(range(len(inputs[side]))):
+            raise ValueError("Alignment must cover every original sentence exactly once.")
+        total = sum(len("".join(span["text"].split())) for span in inputs[side])
+        paired = sum(
+            len("".join(inputs[side][index]["text"].split()))
+            for link in links if link["src"] and link["trg"] for index in link[indices_key]
+        )
+        summary[side] = {
+            "sentences": len(inputs[side]), "nonwhitespace_characters": total,
+            "paired_nonwhitespace_characters": paired,
+            "paired_text_percentage": 100 * paired / total if total else None,
+        }
+    return {"sentences": inputs, "links": links, "summary": summary}
+
+
+def render_alignment_review(report):
+    if not report.get("completed"):
+        raise ValueError("Only completed alignment comparisons can be exported for review.")
+    names = ("baseline", "stanza_original_cap", "stanza_expanded_cap")
+    lines = [
+        "# SentAlign Segmentation And Merge Test", "",
+        "Original source-reference inputs only; no new translations or COMET scores.",
+        "Coverage measures how much text was paired, not whether the pairing is correct.",
+        "The cases were selected for length/merge risks, not as a random accuracy sample.",
+        "Original sentence slices are shown without corrections or normalization.", "",
+        f"Baseline SHA-256: `{report['baseline_sha256']}`.", "",
+        "## Coverage Comparison", "",
+        "Percentages are paired non-whitespace characters, shown as source / reference.", "",
+        "| Case | Direction | Baseline | Stanza, original cap | Stanza, expanded cap |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    totals = {name: {side: [0, 0] for side in ("source", "reference")} for name in names}
+    for row in report["results"]:
+        cells = []
+        for name in names:
+            result = row["variants"][name]
+            summary = describe_alignment(result["sentences"], result["links"])["summary"]
+            if summary != result["summary"]:
+                raise ValueError("Saved alignment summary does not match its links.")
+            values = []
+            for side in ("source", "reference"):
+                counts = summary[side]
+                totals[name][side][0] += counts["paired_nonwhitespace_characters"]
+                totals[name][side][1] += counts["nonwhitespace_characters"]
+                value = counts["paired_text_percentage"]
+                values.append(f"{value:.1f}%" if value is not None else "NA")
+            cells.append(" / ".join(values))
+        lines.append(f"| {row['case_id']} | {row['direction']} | " + " | ".join(cells) + " |")
+    cells = []
+    for name in names:
+        cells.append(" / ".join(
+            f"{100 * paired / total:.1f}%" if total else "NA"
+            for paired, total in totals[name].values()
+        ))
+    lines.extend(["| Pooled characters | All | " + " | ".join(cells) + " |", "",
+                  "## Expanded-Cap Links", "",
+                  "All links are included, including unmatched spans. Indices below are 1-based;",
+                  "character offsets in the JSON report are 0-based. Baseline link references",
+                  "overlap the same original reference text (source text for source-only gaps).",
+                  ""])
+    for row in report["results"]:
+        lines.extend([f"### {row['case_id']}: {row['direction']}", ""])
+        baseline = row["variants"]["baseline"]
+        updated = row["variants"]["stanza_expanded_cap"]
+        for number, link in enumerate(updated["links"], 1):
+            state = "paired" if link["src"] and link["trg"] else "unmatched"
+            side, key = ("reference", "src") if link["src"] else ("source", "trg")
+            spans = [updated["sentences"][side][index] for index in link[key]]
+            previous = [
+                str(index + 1) for index, old in enumerate(baseline["links"])
+                if any(
+                    sentence["start"] < span["end"] and span["start"] < sentence["end"]
+                    for part in old[key] for sentence in [baseline["sentences"][side][part]]
+                    for span in spans
+                )
+            ]
+            lines.extend([f"#### Link {number}: {state}", "",
+                          f"Overlapping baseline links: {', '.join(previous) or 'none'}.", ""])
+            for side, key in (("source", "trg"), ("reference", "src")):
+                indices = link[key]
+                label = ", ".join(str(index + 1) for index in indices) or "none"
+                lines.extend([f"{side.title()} sentences: {label}.", ""])
+                if indices:
+                    text = "\n\n".join(updated["sentences"][side][index]["text"]
+                                       for index in indices)
+                    lines.extend(["~~~~text", text, "~~~~", ""])
+    return "\n".join(lines)
+
+
+def validate_alignment_resume(saved, expected):
+    for key in ("baseline_sha256", "seed", "torch_threads", "versions"):
+        if saved.get(key) != expected[key]:
+            raise ValueError(f"Cannot resume: {key} changed.")
+    if len(saved["results"]) != len(expected["results"]):
+        raise ValueError("Cannot resume: selected cases changed.")
+    for actual, original in zip(saved["results"], expected["results"], strict=True):
+        if any(actual.get(key) != value for key, value in original.items() if key != "variants"):
+            raise ValueError("Cannot resume: selected cases or original texts changed.")
+        if actual["variants"].get("baseline") != original["variants"]["baseline"]:
+            raise ValueError("Cannot resume: baseline links changed.")
+        for name, result in actual["variants"].items():
+            if name != "baseline" and name not in saved["variants"]:
+                raise ValueError("Cannot resume: variant settings missing.")
+            summary = describe_alignment(result["sentences"], result["links"])["summary"]
+            if summary != result["summary"]:
+                raise ValueError("Cannot resume: saved alignment summary changed.")
+    for name, config in saved["variants"].items():
+        settings = {key: value for key, value in config.items() if key != "backend_config"}
+        if settings != expected["variants"].get(name):
+            raise ValueError("Cannot resume: variant settings changed.")
+
+
+def compare_alignments(baseline_path, output_path, encoder, max_concatenations=8, *, resume=False):
+    import gc
+    from importlib.metadata import version
+
+    import numpy as np
+    import torch
+
+    from chem_machine_translation.evaluation.aligned_comet import (
+        SentAlignCometConfig,
+        SentAlignCometScorer,
+        SpacySentenceSegmenter,
+    )
+
+    if output_path.exists() and not resume:
+        raise FileExistsError(f"Preserving existing comparison: {output_path}")
+    if resume and not output_path.exists():
+        raise FileNotFoundError("Cannot resume without an existing comparison report.")
+    if not Path(encoder).is_dir():
+        raise FileNotFoundError(f"A local copy of the baseline encoder is required: {encoder}")
+    original = baseline_path.read_bytes()
+    baseline = json.loads(original)
+    if not baseline.get("completed"):
+        raise ValueError("The baseline report must be completed.")
+    base_config = SentAlignCometConfig(**{
+        **baseline["filtered_config"], "alignment_model": str(Path(encoder).resolve()),
+    })
+    configs = {
+        name: replace(base_config, segmenter_backend="stanza", segmenter_models={},
+                      max_concatenations=cap)
+        for name, cap in (("stanza_original_cap", base_config.max_concatenations),
+                          ("stanza_expanded_cap", max_concatenations))
+    }
+    torch.set_num_threads(baseline.get("torch_threads", 4))
+    seed = baseline.get("seed", 42)
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    report = {
+        "completed": False, "started_at": datetime.now(timezone.utc).isoformat(),
+        "baseline_report": baseline_path.as_posix(),
+        "baseline_sha256": sha256(original).hexdigest(),
+        "protocol": "Original source-reference links only; no COMET or new translations. "
+                    "Saved spaCy baseline versus learned segmentation at the original and expanded "
+                    "merge caps. Coverage and similarity do not establish semantic correctness.",
+        "seed": seed, "torch_threads": torch.get_num_threads(),
+        "versions": {name: version(name) for name in ("sentalign", "stanza", "transformers")},
+        "variants": {name: asdict(config) for name, config in configs.items()}, "results": [],
+    }
+    legacy = SpacySentenceSegmenter(base_config.segmenter_models)
+    for row in baseline["results"]:
+        inputs = alignment_inputs(row, legacy)
+        links = row["filtered_details"]["config"]["source_alignment"]["links"]
+        report["results"].append({
+            **{key: row.get(key) for key in (
+                "case_id", "dataset", "direction", "source_language", "target_language",
+                "doc_id", "source_id", "manifest_line", "source", "reference",
+                "source_text", "reference_text",
+            )},
+            "variants": {"baseline": describe_alignment(inputs, links)},
+        })
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if resume:
+        saved = json.loads(output_path.read_text(encoding="utf-8"))
+        validate_alignment_resume(saved, report)
+        report = saved
+        report["resumed_at"] = datetime.now(timezone.utc).isoformat()
+
+    def save():
+        temporary = output_path.with_suffix(output_path.suffix + ".tmp")
+        temporary.write_text(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False),
+                             encoding="utf-8")
+        temporary.replace(output_path)
+
+    for name, config in configs.items():
+        if all(name in row["variants"] for row in report["results"]):
+            print(f"Already completed: {name}", flush=True)
+            continue
+        report["variants"].setdefault(name, asdict(config))
+        scorer = SentAlignCometScorer(config)
+        for original_row, row in zip(baseline["results"], report["results"], strict=True):
+            if name in row["variants"]:
+                continue
+            started = time.perf_counter()
+            inputs = alignment_inputs(original_row, scorer.segmenter)
+            scorer._alignment_audits = []
+            scorer._align([span["text"] for span in inputs["reference"]],
+                          [span["text"] for span in inputs["source"]])
+            audit = scorer._alignment_audits[-1]
+            result = describe_alignment(inputs, audit["links"])
+            result["audit"] = {key: value for key, value in audit.items() if key != "links"}
+            result["seconds"] = time.perf_counter() - started
+            row["variants"][name] = result
+            report["variants"][name]["backend_config"] = scorer.aligner.config.to_dict()
+            save()
+            print(json.dumps({"case_id": row["case_id"], "variant": name,
+                              **result["summary"], "seconds": result["seconds"]}), flush=True)
+        del scorer
+        gc.collect()
+    report["completed"] = True
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    save()
+    return report
 
 
 def select_cases(audit):
@@ -151,7 +394,24 @@ def main():
         "reports/comet_input_coverage/full_benchmark_20261117.json"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--alignment-only", action="store_true")
+    parser.add_argument("--baseline", type=Path, default=Path(
+        "reports/real_document_metrics/sentalign_three_per_language_20261124.json"))
+    parser.add_argument("--encoder", type=Path)
+    parser.add_argument("--max-concatenations", type=int, default=8)
+    parser.add_argument("--review-output", type=Path)
     args = parser.parse_args()
+    if args.alignment_only:
+        if args.encoder is None:
+            parser.error("--alignment-only requires --encoder")
+        report = compare_alignments(args.baseline, args.output, args.encoder,
+                                    args.max_concatenations, resume=args.resume)
+        if args.review_output is not None:
+            if args.review_output.exists():
+                raise FileExistsError(f"Preserving existing review: {args.review_output}")
+            args.review_output.parent.mkdir(parents=True, exist_ok=True)
+            args.review_output.write_text(render_alignment_review(report), encoding="utf-8")
+        return
     if args.output.exists() and not args.resume:
         raise FileExistsError(f"Preserving existing output: {args.output}")
     if args.resume and not args.output.exists():

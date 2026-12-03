@@ -10,11 +10,14 @@ except ModuleNotFoundError:  # pragma: no cover - Python < 3.11 fallback when in
     import tomli as tomllib  # type: ignore[no-redef]
 
 from chem_machine_translation.config import DEFAULT_MODEL
+from chem_machine_translation.evaluation.aligned_bertscore import (
+    BertScoreConfig,
+    LongContextBertScoreConfig,
+)
 from chem_machine_translation.evaluation.aligned_comet import (
     AlignedCometConfig,
     SentAlignCometConfig,
 )
-from chem_machine_translation.evaluation.aligned_metricx import MetricXConfig
 from chem_machine_translation.evaluation.metrics import (
     BERTSCORE_DEFAULT_MODEL,
     COMET_DEFAULT_MODEL,
@@ -73,6 +76,13 @@ class EvaluationRunConfig:
     bertscore_model: str = BERTSCORE_DEFAULT_MODEL
     bertscore_batch_size: int = 8
     bertscore_device: str | None = None
+    sentalign_bertscore: BertScoreConfig = field(default_factory=BertScoreConfig)
+    long_context_bertscore: LongContextBertScoreConfig = field(
+        default_factory=LongContextBertScoreConfig
+    )
+    long_context_term_bertscore: LongContextBertScoreConfig = field(
+        default_factory=LongContextBertScoreConfig
+    )
     bleurt_checkpoint: str | None = None
     comet_model: str = COMET_DEFAULT_MODEL
     cometkiwi_model: str = COMETKIWI_DEFAULT_MODEL
@@ -83,7 +93,6 @@ class EvaluationRunConfig:
     fsp_mqm_timeout: float = 120.0
     aligned_comet: AlignedCometConfig = field(default_factory=AlignedCometConfig)
     sentalign_comet: SentAlignCometConfig = field(default_factory=SentAlignCometConfig)
-    metricx: MetricXConfig = field(default_factory=MetricXConfig)
 
 
 @dataclass(frozen=True)
@@ -189,6 +198,8 @@ def evaluation_config_from_mapping(
         )
         referenced.update({key: value for key, value in payload.items() if key != "config"})
         payload = referenced
+    if "metricx" in payload:
+        raise ValueError("MetricX is no longer supported; remove the [metricx] table.")
     return EvaluationRunConfig(
         name=str(payload.get("name") or "default"),
         metrics=string_tuple(payload.get("metrics") or DEFAULT_METRIC_NAMES),
@@ -202,6 +213,13 @@ def evaluation_config_from_mapping(
         bertscore_model=str(payload.get("bertscore_model") or BERTSCORE_DEFAULT_MODEL),
         bertscore_batch_size=int(payload.get("bertscore_batch_size") or 8),
         bertscore_device=optional_string(payload.get("bertscore_device")),
+        sentalign_bertscore=BertScoreConfig(**dict(payload.get("sentalign_bertscore") or {})),
+        long_context_bertscore=LongContextBertScoreConfig(**dict(
+            payload.get("long_context_bertscore") or {}
+        )),
+        long_context_term_bertscore=LongContextBertScoreConfig(**dict(
+            payload.get("long_context_term_bertscore") or {}
+        )),
         bleurt_checkpoint=optional_string(payload.get("bleurt_checkpoint")),
         comet_model=str(payload.get("comet_model") or COMET_DEFAULT_MODEL),
         cometkiwi_model=str(payload.get("cometkiwi_model") or COMETKIWI_DEFAULT_MODEL),
@@ -214,7 +232,6 @@ def evaluation_config_from_mapping(
             payload.get("reference_assignment_comet") or payload.get("aligned_comet") or {}
         )),
         sentalign_comet=SentAlignCometConfig(**dict(payload.get("sentalign_comet") or {})),
-        metricx=MetricXConfig(**dict(payload.get("metricx") or {})),
     )
 
 

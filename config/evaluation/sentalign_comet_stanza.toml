@@ -1,0 +1,25 @@
+name = "sentalign_comet_stanza_experimental"
+metrics = ["sentalign_comet"]
+
+[sentalign_comet]
+segmenter_backend = "stanza"
+alignment_model = "BAAI/bge-m3"
+alignment_pooling = "cls"
+alignment_device = "cpu"
+alignment_batch_size = 8
+alignment_max_tokens = 8192
+max_concatenations = 8
+free_concatenations = 2
+maximum_length_words = 110
+penalty_after_words = 80
+penalty_per_word = 0.01
+pathfinder = "sentalign-dp"
+reward = "sentalign"
+score_cutoff = 0.4
+comet_model = "Unbabel/wmt22-comet-da"
+comet_batch_size = 8
+comet_gpus = 0
+null_score = 0.0
+max_comet_tokens = 510
+max_sentences = 1000
+segmenter_models = {}

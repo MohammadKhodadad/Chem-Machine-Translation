@@ -17,14 +17,13 @@ from chem_machine_translation.benchmark.pipeline import (
 )
 from chem_machine_translation.config import Settings, load_settings
 from chem_machine_translation.core.schemas import Document
+from chem_machine_translation.evaluation.aligned_bertscore import (
+    LongContextBertScoreScorer,
+    SentAlignBertScoreScorer,
+)
 from chem_machine_translation.evaluation.aligned_comet import (
     AlignedCometScorer,
     SentAlignCometScorer,
-)
-from chem_machine_translation.evaluation.aligned_metricx import (
-    ReferenceAssignmentMetricXScorer,
-    SentAlignMetricXScorer,
-    TokenCheckedMetricXScorer,
 )
 from chem_machine_translation.evaluation.metrics import (
     HuggingFaceBertScoreScorer,
@@ -289,6 +288,27 @@ def translate_manifest_row(
         }
 
 
+def build_document_bertscore_scorers(evaluation: EvaluationRunConfig) -> dict[str, Any]:
+    scorers = {}
+    if "sentalign_bertscore" in evaluation.metrics:
+        scorers["sentalign_bertscore_scorer"] = SentAlignBertScoreScorer(
+            evaluation.sentalign_bertscore, alignment_config=evaluation.sentalign_comet,
+        )
+    if "long_context_bertscore" in evaluation.metrics:
+        scorers["long_context_bertscore_scorer"] = LongContextBertScoreScorer(
+            evaluation.long_context_bertscore,
+        )
+    if "long_context_term_bertscore_recall" in evaluation.metrics:
+        whole_document = scorers.get("long_context_bertscore_scorer")
+        scorers["long_context_term_bertscore_scorer"] = (
+            whole_document
+            if whole_document is not None
+            and whole_document.config == evaluation.long_context_term_bertscore
+            else LongContextBertScoreScorer(evaluation.long_context_term_bertscore)
+        )
+    return scorers
+
+
 def write_scores(
     *,
     prediction_rows: list[dict[str, Any]],
@@ -301,6 +321,7 @@ def write_scores(
         return load_jsonl(scores_path)
 
     scores_path.parent.mkdir(parents=True, exist_ok=True)
+    document_bertscore_scorers = build_document_bertscore_scorers(evaluation)
     bertscore_scorer = (
         HuggingFaceBertScoreScorer(
             model_name=evaluation.bertscore_model,
@@ -332,23 +353,6 @@ def write_scores(
     sentalign_comet_scorer = (
         SentAlignCometScorer(config=evaluation.sentalign_comet)
         if "sentalign_comet" in evaluation.metrics else None
-    )
-    metricx_backend = (
-        TokenCheckedMetricXScorer(evaluation.metricx)
-        if {"reference_assignment_metricx", "sentalign_metricx"}.intersection(evaluation.metrics)
-        else None
-    )
-    reference_assignment_metricx_scorer = (
-        ReferenceAssignmentMetricXScorer(
-            evaluation.metricx, alignment_config=evaluation.aligned_comet,
-            metricx_scorer=metricx_backend,
-        ) if "reference_assignment_metricx" in evaluation.metrics else None
-    )
-    sentalign_metricx_scorer = (
-        SentAlignMetricXScorer(
-            evaluation.metricx, alignment_config=evaluation.sentalign_comet,
-            metricx_scorer=metricx_backend,
-        ) if "sentalign_metricx" in evaluation.metrics else None
     )
     cometkiwi_scorer = (
         UnbabelCometScorer(
@@ -397,8 +401,7 @@ def write_scores(
                 mqm_judge=mqm_judge,
                 aligned_comet_scorer=aligned_comet_scorer,
                 sentalign_comet_scorer=sentalign_comet_scorer,
-                reference_assignment_metricx_scorer=reference_assignment_metricx_scorer,
-                sentalign_metricx_scorer=sentalign_metricx_scorer,
+                **document_bertscore_scorers,
             )
             score_rows.append(score_row)
             handle.write(json.dumps(score_row, ensure_ascii=False) + "\n")
@@ -417,8 +420,9 @@ def score_prediction_row(
     mqm_judge: Any | None,
     aligned_comet_scorer: Any | None = None,
     sentalign_comet_scorer: Any | None = None,
-    reference_assignment_metricx_scorer: Any | None = None,
-    sentalign_metricx_scorer: Any | None = None,
+    sentalign_bertscore_scorer: Any | None = None,
+    long_context_bertscore_scorer: Any | None = None,
+    long_context_term_bertscore_scorer: Any | None = None,
 ) -> dict[str, Any]:
     if prediction_row.get("error"):
         return {**prediction_row, "metrics": {}, "evaluation_error": "prediction_error"}
@@ -448,8 +452,9 @@ def score_prediction_row(
             metric_details=metric_details,
             aligned_comet_scorer=aligned_comet_scorer,
             sentalign_comet_scorer=sentalign_comet_scorer,
-            reference_assignment_metricx_scorer=reference_assignment_metricx_scorer,
-            sentalign_metricx_scorer=sentalign_metricx_scorer,
+            sentalign_bertscore_scorer=sentalign_bertscore_scorer,
+            long_context_bertscore_scorer=long_context_bertscore_scorer,
+            long_context_term_bertscore_scorer=long_context_term_bertscore_scorer,
             source_language=str(prediction_row.get("source_language") or "xx"),
             target_language=str(prediction_row.get("target_language") or "xx"),
         )

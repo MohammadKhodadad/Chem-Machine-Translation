@@ -9,24 +9,12 @@ from pathlib import Path
 from chem_machine_translation.config import DEFAULT_MODEL, load_settings
 from chem_machine_translation.core.schemas import Document
 from chem_machine_translation.evaluation.aligned_comet import (
-    AlignedCometConfig,
     AlignedCometScorer,
-    SentAlignCometConfig,
     SentAlignCometScorer,
 )
-from chem_machine_translation.evaluation.aligned_metricx import (
-    ReferenceAssignmentMetricXScorer,
-    SentAlignMetricXScorer,
-    TokenCheckedMetricXScorer,
-)
 from chem_machine_translation.evaluation.metrics import (
-    BERTSCORE_DEFAULT_MODEL,
-    COMET_DEFAULT_MODEL,
-    COMETKIWI_DEFAULT_MODEL,
     GENERAL_METRIC_NAMES,
-    MQM_DEFAULT_MODEL,
     TERMINOLOGY_TERM_GROUPS,
-    XCOMET_XL_DEFAULT_MODEL,
     HuggingFaceBertScoreScorer,
     OfficialBleurtScorer,
     OpenAIMqmJudge,
@@ -40,6 +28,7 @@ from chem_machine_translation.experiment.config import (
     evaluation_config_from_mapping,
     load_mapping_from_file,
 )
+from chem_machine_translation.experiment.pipeline import build_document_bertscore_scorers
 from chem_machine_translation.translation.terminology import ManifestTerminologyLayer
 from chem_machine_translation.translation.translators import build_translator
 from chem_machine_translation.utils.text import approximate_token_count, normalize_text
@@ -55,6 +44,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dataset-dir", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--evaluation-config", type=Path, default=None,
+        help="One TOML for metric selection and scorer settings; CLI flags override it.",
+    )
     parser.add_argument(
         "--translator",
         default=None,
@@ -96,7 +89,7 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Metric to compute. Repeat to select multiple metrics.",
     )
-    parser.add_argument("--comet-model", default=COMET_DEFAULT_MODEL)
+    parser.add_argument("--comet-model", default=None)
     parser.add_argument(
         "--aligned-comet-config", "--reference-assignment-comet-config", type=Path, default=None,
         help="Evaluation TOML with a [reference_assignment_comet] or legacy [aligned_comet] table.",
@@ -105,24 +98,20 @@ def parse_args() -> argparse.Namespace:
         "--sentalign-comet-config", type=Path, default=None,
         help="Evaluation TOML with a [sentalign_comet] table.",
     )
-    parser.add_argument(
-        "--metricx-config", type=Path, default=None,
-        help="Evaluation TOML with [metricx] and optional alignment settings.",
-    )
-    parser.add_argument("--bertscore-model", default=BERTSCORE_DEFAULT_MODEL)
-    parser.add_argument("--bertscore-batch-size", type=int, default=8)
+    parser.add_argument("--bertscore-model", default=None)
+    parser.add_argument("--bertscore-batch-size", type=int, default=None)
     parser.add_argument("--bertscore-device", default=None)
     parser.add_argument(
         "--bleurt-checkpoint",
         default=None,
         help="Local BLEURT checkpoint directory. Required when selecting --metric bleurt.",
     )
-    parser.add_argument("--cometkiwi-model", default=COMETKIWI_DEFAULT_MODEL)
-    parser.add_argument("--xcomet-model", default=XCOMET_XL_DEFAULT_MODEL)
-    parser.add_argument("--comet-batch-size", type=int, default=8)
-    parser.add_argument("--comet-gpus", type=int, default=0)
-    parser.add_argument("--fsp-mqm-model", default=MQM_DEFAULT_MODEL)
-    parser.add_argument("--fsp-mqm-timeout", type=float, default=120.0)
+    parser.add_argument("--cometkiwi-model", default=None)
+    parser.add_argument("--xcomet-model", default=None)
+    parser.add_argument("--comet-batch-size", type=int, default=None)
+    parser.add_argument("--comet-gpus", type=int, default=None)
+    parser.add_argument("--fsp-mqm-model", default=None)
+    parser.add_argument("--fsp-mqm-timeout", type=float, default=None)
     parser.add_argument(
         "--terminology-term-group",
         action="append",
@@ -133,10 +122,54 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def evaluation_from_args(args):
+    path = args.evaluation_config
+    payload = load_mapping_from_file(path) if path else {}
+    base_dir = path.parent if path else Path.cwd()
+    for attribute in (
+        "bertscore_model", "bertscore_batch_size", "bertscore_device", "bleurt_checkpoint",
+        "comet_model", "cometkiwi_model", "xcomet_model", "comet_batch_size", "comet_gpus",
+        "fsp_mqm_model", "fsp_mqm_timeout",
+    ):
+        value = getattr(args, attribute)
+        if value is not None:
+            payload[attribute] = value
+    if args.metric is not None:
+        payload["metrics"] = args.metric
+    if args.terminology_term_group is not None:
+        payload["terminology_groups"] = args.terminology_term_group
+    for config_path, keys in (
+        (args.aligned_comet_config, ("aligned_comet", "reference_assignment_comet")),
+        (args.sentalign_comet_config, ("sentalign_comet",)),
+    ):
+        if config_path is not None:
+            overrides = load_mapping_from_file(config_path)
+            payload.update({key: overrides[key] for key in keys if key in overrides})
+    defaults = evaluation_config_from_mapping(payload, base_dir=base_dir)
+    if "config" in payload:
+        return defaults
+    comet_settings = {"comet_model": defaults.comet_model,
+                      "comet_batch_size": defaults.comet_batch_size,
+                      "comet_gpus": defaults.comet_gpus}
+    if not {"aligned_comet", "reference_assignment_comet"}.intersection(payload):
+        payload["reference_assignment_comet"] = comet_settings
+    payload.setdefault("sentalign_comet", comet_settings)
+    return evaluation_config_from_mapping(payload, base_dir=base_dir)
+
+
 def main() -> None:
     args = parse_args()
+    evaluation = evaluation_from_args(args)
+    for attribute in (
+        "bertscore_model", "bertscore_batch_size", "bertscore_device", "bleurt_checkpoint",
+        "comet_model", "cometkiwi_model", "xcomet_model", "comet_batch_size", "comet_gpus",
+        "fsp_mqm_model", "fsp_mqm_timeout",
+    ):
+        setattr(args, attribute, getattr(evaluation, attribute))
+    args.terminology_term_group = evaluation.terminology_groups
     settings = load_settings()
-    metric_names = parse_metric_names(args.metric)
+    metric_names = parse_metric_names(evaluation.metrics)
+    document_bertscore_scorers = build_document_bertscore_scorers(evaluation)
     manifest_rows = load_manifest_rows(args.manifest or discover_manifest(args.dataset_dir))
     translation_domain = resolve_translation_domain(args.translation_domain, manifest_rows)
     terminology_layer = (
@@ -158,49 +191,10 @@ def main() -> None:
     )
     aligned_comet_scorer = None
     if {"aligned_comet", "reference_assignment_comet"}.intersection(metric_names):
-        aligned_config = (
-            evaluation_config_from_mapping(
-                load_mapping_from_file(args.aligned_comet_config),
-                base_dir=args.aligned_comet_config.parent,
-            ).aligned_comet
-            if args.aligned_comet_config is not None
-            else AlignedCometConfig(
-                comet_model=args.comet_model, comet_batch_size=args.comet_batch_size,
-                comet_gpus=args.comet_gpus,
-            )
-        )
-        aligned_comet_scorer = AlignedCometScorer(config=aligned_config)
+        aligned_comet_scorer = AlignedCometScorer(config=evaluation.aligned_comet)
     sentalign_comet_scorer = None
     if "sentalign_comet" in metric_names:
-        sentalign_config = (
-            evaluation_config_from_mapping(
-                load_mapping_from_file(args.sentalign_comet_config),
-                base_dir=args.sentalign_comet_config.parent,
-            ).sentalign_comet
-            if args.sentalign_comet_config is not None
-            else SentAlignCometConfig(
-                comet_model=args.comet_model, comet_batch_size=args.comet_batch_size,
-                comet_gpus=args.comet_gpus,
-            )
-        )
-        sentalign_comet_scorer = SentAlignCometScorer(config=sentalign_config)
-    reference_assignment_metricx_scorer = sentalign_metricx_scorer = None
-    if {"reference_assignment_metricx", "sentalign_metricx"}.intersection(metric_names):
-        metricx_config = evaluation_config_from_mapping(
-            load_mapping_from_file(args.metricx_config) if args.metricx_config else {},
-            base_dir=args.metricx_config.parent if args.metricx_config else Path.cwd(),
-        )
-        metricx_backend = TokenCheckedMetricXScorer(metricx_config.metricx)
-        if "reference_assignment_metricx" in metric_names:
-            reference_assignment_metricx_scorer = ReferenceAssignmentMetricXScorer(
-                metricx_config.metricx, alignment_config=metricx_config.aligned_comet,
-                metricx_scorer=metricx_backend,
-            )
-        if "sentalign_metricx" in metric_names:
-            sentalign_metricx_scorer = SentAlignMetricXScorer(
-                metricx_config.metricx, alignment_config=metricx_config.sentalign_comet,
-                metricx_scorer=metricx_backend,
-            )
+        sentalign_comet_scorer = SentAlignCometScorer(config=evaluation.sentalign_comet)
     bertscore_scorer = (
         HuggingFaceBertScoreScorer(
             model_name=args.bertscore_model,
@@ -295,8 +289,7 @@ def main() -> None:
                 metric_details=metric_details,
                 aligned_comet_scorer=aligned_comet_scorer,
                 sentalign_comet_scorer=sentalign_comet_scorer,
-                reference_assignment_metricx_scorer=reference_assignment_metricx_scorer,
-                sentalign_metricx_scorer=sentalign_metricx_scorer,
+                **document_bertscore_scorers,
                 source_language=str(manifest_row.get("source_language") or "xx"),
                 target_language=str(manifest_row.get("target_language") or "xx"),
             )

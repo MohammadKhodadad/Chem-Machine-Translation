@@ -9,6 +9,7 @@ from chem_machine_translation.evaluation.aligned_comet import (
     SentAlignCometConfig,
     SentAlignCometScorer,
     SpacySentenceSegmenter,
+    StanzaSentenceSegmenter,
     TokenCheckedCometScorer,
     TransformersSentenceEmbedder,
 )
@@ -17,7 +18,10 @@ from chem_machine_translation.evaluation.metrics import (
     compute_translation_metrics,
     parse_metric_names,
 )
-from chem_machine_translation.experiment.config import evaluation_config_from_mapping
+from chem_machine_translation.experiment.config import (
+    evaluation_config_from_mapping,
+    load_mapping_from_file,
+)
 from chem_machine_translation.experiment.pipeline import score_prediction_row
 
 
@@ -138,7 +142,13 @@ def test_sentalign_empty_candidate_needs_no_target_alignment():
     assert result.blocks[0]["state"] == "omission"
 
 
-def test_sentalign_lazy_backend_receives_bge_pooling_and_budget(monkeypatch):
+@pytest.mark.parametrize("overrides", [{}, {
+    "max_concatenations": 8, "free_concatenations": 4,
+    "maximum_length_words": 220, "penalty_after_words": 160, "penalty_per_word": 0.005,
+    "pathfinder": "vecalign", "pathfinder_options": {"alignment_max_size": 8},
+    "reward": "squared-cosine", "score_cutoff": 0.3,
+}])
+def test_sentalign_lazy_backend_receives_bge_pooling_and_budget(monkeypatch, overrides):
     import sys
 
     options = {}
@@ -148,13 +158,101 @@ def test_sentalign_lazy_backend_receives_bge_pooling_and_budget(monkeypatch):
         return FakeSentAlign([((0,), (0,))], [((0,), (0,))])
 
     monkeypatch.setitem(sys.modules, "sentalign", SimpleNamespace(SentAlign=backend))
-    scorer = SentAlignCometScorer(segmenter=FakeSegmenter(), comet_scorer=FakeComet())
+    config = SentAlignCometConfig(**overrides)
+    scorer = SentAlignCometScorer(
+        config, segmenter=FakeSegmenter(), comet_scorer=FakeComet(),
+    )
     scorer.score_document("s0", "c0", "r0")
     assert options["encoder"] == "BAAI/bge-m3"
     assert options["pooling"] == "cls"
     assert options["max_tokens"] == 8192
     assert options["compat"] == "none"
     assert options["half"] is False
+    for name in (
+        "max_concatenations", "free_concatenations", "maximum_length_words",
+        "penalty_after_words", "penalty_per_word", "score_cutoff", "pathfinder",
+        "pathfinder_options", "reward", "length_prior",
+    ):
+        assert options[name] == getattr(config, name)
+
+
+@pytest.mark.parametrize("config_class,scorer_class", [
+    (AlignedCometConfig, AlignedCometScorer), (SentAlignCometConfig, SentAlignCometScorer),
+])
+def test_stanza_configuration_selects_lazy_segmenter(config_class, scorer_class):
+    config = config_class(segmenter_backend="stanza", stanza_model_dir="local-models")
+    scorer = scorer_class(config)
+    assert isinstance(scorer.segmenter, StanzaSentenceSegmenter)
+    assert scorer.segmenter.model_dir == "local-models"
+    assert scorer.segmenter._pipelines == {}
+    assert isinstance(scorer_class().segmenter, SpacySentenceSegmenter)
+
+
+@pytest.mark.parametrize("options", [
+    {"segmenter_backend": "unknown"},
+    {"segmenter_backend": "stanza", "segmenter_models": {"en": "spacy-model"}},
+    {"free_concatenations": -1}, {"maximum_length_words": 0},
+    {"penalty_after_words": -1}, {"penalty_per_word": float("nan")},
+    {"penalty_per_word": -0.1}, {"pathfinder": "unknown"},
+    {"reward": "unknown"}, {"length_prior": True},
+])
+def test_invalid_sentalign_options_are_rejected(options):
+    with pytest.raises(ValueError):
+        SentAlignCometConfig(**options)
+
+
+def test_segmentation_and_pairing_options_load_from_evaluation_mapping(tmp_path):
+    evaluation = evaluation_config_from_mapping({
+        "metrics": ["sentalign_comet"],
+        "sentalign_comet": {
+            "segmenter_backend": "stanza", "max_concatenations": 8,
+            "pathfinder": "vecalign", "pathfinder_options": {"alignment_max_size": 8},
+        },
+    }, base_dir=tmp_path)
+    assert evaluation.sentalign_comet.segmenter_backend == "stanza"
+    assert evaluation.sentalign_comet.max_concatenations == 8
+    assert evaluation.sentalign_comet.pathfinder == "vecalign"
+    assert evaluation.sentalign_comet.pathfinder_options == {"alignment_max_size": 8}
+
+
+def test_experimental_stanza_preset_keeps_safety_limits_and_uses_upstream_options():
+    sentalign_config = pytest.importorskip("sentalign.config")
+    path = Path(__file__).parents[1] / "config/evaluation/sentalign_comet_stanza.toml"
+    evaluation = evaluation_config_from_mapping(
+        load_mapping_from_file(path), base_dir=path.parent,
+    )
+    config = evaluation.sentalign_comet
+    assert config.segmenter_backend == "stanza"
+    assert config.max_concatenations == 8
+    assert config.free_concatenations == 2
+    assert config.max_comet_tokens == 510
+    assert config.exclude_overlong_blocks is False
+    upstream = sentalign_config.AlignConfig(**{
+        name: getattr(config, name) for name in (
+            "max_concatenations", "free_concatenations", "maximum_length_words",
+            "penalty_after_words", "penalty_per_word", "score_cutoff", "pathfinder",
+            "pathfinder_options", "reward", "length_prior",
+        )
+    })
+    assert upstream.max_concatenations == 8
+    assert upstream.reward == "sentalign"
+
+
+@pytest.mark.parametrize("size", [2, 5, 8])
+def test_expanded_merges_preserve_all_source_sentences_once(size):
+    indices = tuple(range(size))
+    sentences = [f"source {index}" for index in indices]
+    comet = FakeComet()
+    scorer = SentAlignCometScorer(
+        SentAlignCometConfig(max_concatenations=8),
+        segmenter=FakeSegmenter(), comet_scorer=comet,
+        aligner=FakeSentAlign([((0,), indices)], [((0,), (0,))]),
+    )
+    result = scorer.score_document(" | ".join(sentences), "prediction", "reference")
+    assert len(result.blocks) == 1
+    assert result.blocks[0]["source_indices"] == list(indices)
+    assert comet.calls == [(" ".join(sentences), "prediction", "reference")]
+    assert result.score == pytest.approx(0.9)
 
 
 def test_sentalign_partial_null_in_merged_group_is_visible_in_audit():
@@ -465,6 +563,61 @@ def test_default_segmenter_needs_no_language_model_download(language):
         "Second sentence.",
         "Third sentence.",
     ]
+
+
+def test_stanza_segmenter_uses_original_offsets_and_caches_language_pipeline(monkeypatch):
+    import stanza
+    from stanza.pipeline.core import DownloadMethod
+
+    calls = []
+    text = "  First  span.\n\nSecond span!  "
+
+    def pipeline(**options):
+        calls.append(options)
+
+        def parse(original):
+            assert original == text
+            return SimpleNamespace(sentences=[
+                SimpleNamespace(tokens=[SimpleNamespace(start_char=2, end_char=14)]),
+                SimpleNamespace(tokens=[SimpleNamespace(start_char=16, end_char=28)]),
+            ])
+
+        return parse
+
+    monkeypatch.setattr(stanza, "Pipeline", pipeline)
+    segmenter = StanzaSentenceSegmenter(model_dir="tokenizer-resources")
+    assert segmenter.segment(" \n", "en") == []
+    assert calls == []
+    for _ in range(2):
+        assert segmenter.segment(text, "en") == ["First  span.", "Second span!"]
+    assert len(calls) == 1
+    assert calls[0] == {
+        "lang": "en", "processors": "tokenize", "use_gpu": False,
+        "download_method": DownloadMethod.NONE, "verbose": False,
+        "tokenize_no_ssplit": False, "dir": "tokenizer-resources",
+    }
+
+
+@pytest.mark.parametrize("spans", [[], [(0, 3)], [(1, 7)], [(0, 4), (3, 7)], [(0, 8)]])
+def test_stanza_segmenter_rejects_missing_or_overlapping_content(spans):
+    segmenter = StanzaSentenceSegmenter()
+    segmenter._pipelines["en"] = lambda text: SimpleNamespace(sentences=[
+        SimpleNamespace(tokens=[SimpleNamespace(start_char=start, end_char=end)])
+        for start, end in spans
+    ])
+    with pytest.raises(ValueError, match="original text"):
+        segmenter.segment("abc def", "en")
+
+
+def test_stanza_segmenter_missing_models_do_not_trigger_fallback(monkeypatch):
+    import stanza
+
+    def missing(**options):
+        raise FileNotFoundError("missing tokenizer")
+
+    monkeypatch.setattr(stanza, "Pipeline", missing)
+    with pytest.raises(RuntimeError, match="Install them explicitly"):
+        StanzaSentenceSegmenter().segment("An unseen input.", "en")
 
 
 def test_bundled_preset_loads_without_downloading_models(tmp_path):

@@ -1,15 +1,18 @@
+from chem_machine_translation.evaluation.aligned_bertscore import (
+    BertScoreConfig,
+    DocumentBertScoreResult,
+    LongContextBertScoreConfig,
+    LongContextBertScoreScorer,
+    SentAlignBertScoreScorer,
+    TokenCheckedBertScoreScorer,
+)
 from chem_machine_translation.evaluation.aligned_comet import (
     AlignedCometConfig,
     AlignedCometResult,
     AlignedCometScorer,
     SentAlignCometConfig,
     SentAlignCometScorer,
-)
-from chem_machine_translation.evaluation.aligned_metricx import (
-    MetricXConfig,
-    ReferenceAssignmentMetricXScorer,
-    SentAlignMetricXScorer,
-    TokenCheckedMetricXScorer,
+    SentAlignSentenceAligner,
 )
 from chem_machine_translation.evaluation.comparison import (
     REPORT_COLUMNS,
@@ -47,15 +50,18 @@ from chem_machine_translation.evaluation.metrics import (
 )
 
 __all__ = [
-    "MetricXConfig",
-    "ReferenceAssignmentMetricXScorer",
-    "SentAlignMetricXScorer",
-    "TokenCheckedMetricXScorer",
+    "BertScoreConfig",
+    "DocumentBertScoreResult",
+    "LongContextBertScoreConfig",
+    "LongContextBertScoreScorer",
+    "SentAlignBertScoreScorer",
+    "TokenCheckedBertScoreScorer",
     "AlignedCometConfig",
     "AlignedCometResult",
     "AlignedCometScorer",
     "SentAlignCometConfig",
     "SentAlignCometScorer",
+    "SentAlignSentenceAligner",
     "BERTSCORE_DEFAULT_MODEL",
     "BertScoreResult",
     "BleurtScorer",

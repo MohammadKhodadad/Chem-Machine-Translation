@@ -15,6 +15,8 @@ class AlignedCometConfig:
     embedding_max_tokens: int = 8192
     embedding_pooling: str = "cls"
     segmenter_models: dict[str, str] = field(default_factory=dict)
+    segmenter_backend: str = "spacy"
+    stanza_model_dir: str | None = None
     comet_model: str = COMET_DEFAULT_MODEL
     comet_batch_size: int = 8
     comet_gpus: int = 0
@@ -25,6 +27,7 @@ class AlignedCometConfig:
     exclude_overlong_blocks: bool = False
 
     def __post_init__(self) -> None:
+        _validate_segmenter(self.segmenter_backend, self.segmenter_models)
         if not self.embedding_model.strip() or not self.comet_model.strip():
             raise ValueError("Aligned COMET model names must not be empty.")
         if self.embedding_pooling not in {"cls", "mean"}:
@@ -75,6 +78,66 @@ class SpacySentenceSegmenter:
                     if sentence.text.strip()
                 )
         return sentences
+
+
+class StanzaSentenceSegmenter:
+    def __init__(self, model_dir: str | None = None) -> None:
+        self.model_dir = model_dir
+        self._pipelines: dict[str, Any] = {}
+
+    def segment(self, text: str, language: str) -> list[str]:
+        if not text.strip():
+            return []
+        if language not in self._pipelines:
+            import stanza
+            from stanza.pipeline.core import DownloadMethod
+
+            options = {"dir": self.model_dir} if self.model_dir is not None else {}
+            try:
+                self._pipelines[language] = stanza.Pipeline(
+                    lang=language, processors="tokenize", use_gpu=False,
+                    download_method=DownloadMethod.NONE, verbose=False,
+                    tokenize_no_ssplit=False, **options,
+                )
+            except FileNotFoundError as exc:
+                raise RuntimeError(
+                    f"Stanza tokenizer resources for {language!r} are missing. "
+                    "Install them explicitly before running evaluation."
+                ) from exc
+        sentences = []
+        previous_end = 0
+        for sentence in self._pipelines[language](text).sentences:
+            if not sentence.tokens:
+                raise ValueError("Stanza returned a sentence without token offsets.")
+            start = sentence.tokens[0].start_char
+            end = sentence.tokens[-1].end_char
+            if (
+                not isinstance(start, int) or not isinstance(end, int)
+                or not previous_end <= start < end <= len(text)
+                or text[previous_end:start].strip()
+            ):
+                raise ValueError("Stanza sentence offsets overlap or omit original text.")
+            original = text[start:end].strip()
+            if not original:
+                raise ValueError("Stanza returned an empty sentence span.")
+            sentences.append(original)
+            previous_end = end
+        if text[previous_end:].strip():
+            raise ValueError("Stanza sentence offsets omit original text.")
+        return sentences
+
+
+def _validate_segmenter(backend: str, models: dict[str, str]) -> None:
+    if backend not in {"spacy", "stanza"}:
+        raise ValueError("segmenter_backend must be spacy or stanza.")
+    if backend == "stanza" and models:
+        raise ValueError("segmenter_models contains spaCy models; leave it empty for Stanza.")
+
+
+def _sentence_segmenter(config: Any) -> SpacySentenceSegmenter | StanzaSentenceSegmenter:
+    if config.segmenter_backend == "stanza":
+        return StanzaSentenceSegmenter(config.stanza_model_dir)
+    return SpacySentenceSegmenter(config.segmenter_models)
 
 
 class TransformersSentenceEmbedder:
@@ -197,7 +260,7 @@ class AlignedCometScorer:
         comet_scorer: Any = None,
     ) -> None:
         self.config = config or AlignedCometConfig()
-        self.segmenter = segmenter or SpacySentenceSegmenter(self.config.segmenter_models)
+        self.segmenter = segmenter or _sentence_segmenter(self.config)
         self.embedder = embedder or TransformersSentenceEmbedder(self.config)
         self.comet = comet_scorer or TokenCheckedCometScorer(
             self.config.comet_model,
@@ -371,8 +434,18 @@ class SentAlignCometConfig:
     alignment_max_tokens: int = 8192
     alignment_cache: str | None = None
     max_concatenations: int = 4
+    free_concatenations: int = 2
+    maximum_length_words: int = 110
+    penalty_after_words: int = 80
+    penalty_per_word: float = 0.01
     score_cutoff: float = 0.4
+    pathfinder: str = "sentalign-dp"
+    pathfinder_options: dict[str, Any] = field(default_factory=dict)
+    reward: str = "sentalign"
+    length_prior: bool = False
     segmenter_models: dict[str, str] = field(default_factory=dict)
+    segmenter_backend: str = "spacy"
+    stanza_model_dir: str | None = None
     comet_model: str = COMET_DEFAULT_MODEL
     comet_batch_size: int = 8
     comet_gpus: int = 0
@@ -382,12 +455,23 @@ class SentAlignCometConfig:
     exclude_overlong_blocks: bool = False
 
     def __post_init__(self):
+        _validate_segmenter(self.segmenter_backend, self.segmenter_models)
         if not self.alignment_model.strip() or not self.comet_model.strip():
             raise ValueError("SentAlign COMET model names must not be empty.")
         if self.alignment_pooling not in {"cls", "mean", "pooler"}:
             raise ValueError("SentAlign alignment_pooling must be cls, mean, or pooler.")
         if not 1 <= self.max_concatenations <= 15:
             raise ValueError("SentAlign max_concatenations must be between 1 and 15.")
+        if self.free_concatenations < 0 or self.penalty_after_words < 0:
+            raise ValueError("SentAlign free_concatenations and penalty_after_words must be >= 0.")
+        if not math.isfinite(self.penalty_per_word) or self.penalty_per_word < 0:
+            raise ValueError("SentAlign penalty_per_word must be finite and nonnegative.")
+        if self.pathfinder not in {"sentalign-dp", "vecalign", "chain", "galechurch"}:
+            raise ValueError("Unsupported SentAlign pathfinder.")
+        if self.reward not in {"sentalign", "squared-cosine"}:
+            raise ValueError("SentAlign reward must be sentalign or squared-cosine.")
+        if self.length_prior and self.reward != "squared-cosine":
+            raise ValueError("SentAlign length_prior requires squared-cosine reward.")
         if not math.isfinite(self.score_cutoff) or not 0 <= self.score_cutoff <= 1:
             raise ValueError("SentAlign score_cutoff must be between 0 and 1.")
         if not math.isfinite(self.null_score):
@@ -396,22 +480,24 @@ class SentAlignCometConfig:
             raise ValueError("SentAlign comet_gpus must be nonnegative.")
         for name in (
             "alignment_batch_size", "alignment_max_tokens", "comet_batch_size",
-            "max_comet_tokens", "max_sentences",
+            "max_comet_tokens", "max_sentences", "maximum_length_words",
         ):
             if getattr(self, name) <= 0:
                 raise ValueError(f"SentAlign {name} must be positive.")
 
 
-class SentAlignCometScorer(AlignedCometScorer):
-    """Official SentAlign 2 matching with reference-span closure and checked COMET."""
+class SentAlignSentenceAligner:
+    """Shared sentence segmentation and checked official SentAlign 2 matching."""
 
-    def __init__(self, config=None, *, segmenter=None, aligner=None, comet_scorer=None):
+    def __init__(self, config=None, *, segmenter=None, aligner=None):
         self.config = config or SentAlignCometConfig()
-        self.segmenter = segmenter or SpacySentenceSegmenter(self.config.segmenter_models)
+        self.segmenter = segmenter or _sentence_segmenter(self.config)
         self.aligner = aligner
-        self.comet = comet_scorer or TokenCheckedCometScorer(
-            self.config.comet_model, self.config.comet_batch_size, self.config.comet_gpus
-        )
+        self._alignment_audits = []
+
+    def align(self, references, candidates):
+        self._alignment_audits = []
+        return self._align(references, candidates)
 
     def _align(self, left, right):
         if not right:
@@ -423,7 +509,7 @@ class SentAlignCometScorer(AlignedCometScorer):
                 from sentalign import SentAlign
             except ImportError as exc:
                 raise RuntimeError(
-                    "sentalign_comet requires the optional sentalign dependency. "
+                    "SentAlign metrics require the optional sentalign dependency. "
                     "Install the project's sentalign extra."
                 ) from exc
             self.aligner = SentAlign(
@@ -434,7 +520,15 @@ class SentAlignCometScorer(AlignedCometScorer):
                 max_tokens=self.config.alignment_max_tokens,
                 embedding_cache=self.config.alignment_cache,
                 max_concatenations=self.config.max_concatenations,
+                free_concatenations=self.config.free_concatenations,
+                maximum_length_words=self.config.maximum_length_words,
+                penalty_after_words=self.config.penalty_after_words,
+                penalty_per_word=self.config.penalty_per_word,
                 score_cutoff=self.config.score_cutoff,
+                pathfinder=self.config.pathfinder,
+                pathfinder_options=self.config.pathfinder_options,
+                reward=self.config.reward,
+                length_prior=self.config.length_prior,
                 compat="none", half=False, num_proc=1,
             )
         alignment = self.aligner.align(left, right)
@@ -460,6 +554,16 @@ class SentAlignCometScorer(AlignedCometScorer):
                 if span and span != tuple(range(span[0], span[-1] + 1)):
                     raise ValueError("SentAlign returned a noncontiguous sentence span.")
         return links
+
+
+class SentAlignCometScorer(SentAlignSentenceAligner, AlignedCometScorer):
+    """Official SentAlign 2 matching with reference-span closure and checked COMET."""
+
+    def __init__(self, config=None, *, segmenter=None, aligner=None, comet_scorer=None):
+        super().__init__(config, segmenter=segmenter, aligner=aligner)
+        self.comet = comet_scorer or TokenCheckedCometScorer(
+            self.config.comet_model, self.config.comet_batch_size, self.config.comet_gpus
+        )
 
     def score_document(
         self, source, prediction, reference, source_language="xx", target_language="xx"

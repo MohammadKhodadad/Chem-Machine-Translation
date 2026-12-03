@@ -19,13 +19,14 @@ GENERAL_METRIC_NAMES = (
     "chrf",
     "chrf2++",
     "bertscore",
+    "sentalign_bertscore",
+    "long_context_bertscore",
+    "long_context_term_bertscore_recall",
     "bleurt",
     "term_bertscore_recall",
     "comet",
     "reference_assignment_comet",
     "sentalign_comet",
-    "reference_assignment_metricx",
-    "sentalign_metricx",
     "aligned_comet",
     "cometkiwi_qe",
     "xcomet_xl",
@@ -40,7 +41,7 @@ DEFAULT_METRIC_NAMES = tuple(
     for metric in GENERAL_METRIC_NAMES
     if metric not in {
         "bleurt", "aligned_comet", "reference_assignment_comet", "sentalign_comet",
-        "reference_assignment_metricx", "sentalign_metricx",
+        "sentalign_bertscore", "long_context_bertscore", "long_context_term_bertscore_recall",
     }
 )
 TERMINOLOGY_TERM_GROUPS = ("llm", "algorithmic", "verified", "refined")
@@ -53,8 +54,9 @@ MQM_DEFAULT_MODEL = "gpt-4.1-mini"
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
 _MQM_SEVERITY_WEIGHTS = {"minor": 1, "major": 2, "critical": 5}
 
-CHEMISTRY_MQM_JUDGE_SYSTEM_PROMPT = """You are an MQM-style evaluator for chemistry and patent machine
-translation.
+CHEMISTRY_MQM_JUDGE_SYSTEM_PROMPT = (
+    "You are an MQM-style evaluator for chemistry and patent machine\n"
+    """translation.
 
 Evaluate the candidate translation against the source and reference. Focus on meaning preservation,
 terminology, chemical formulas, identifiers, units, numbers, omissions, hallucinations, and target
@@ -83,13 +85,15 @@ Return only valid JSON with this shape:
 `quality_score` must be from 0 to 100, where 100 is a perfect translation. If there are no errors,
 return an empty `errors` list.
 """
+)
 
 LEGAL_MQM_JUDGE_SYSTEM_PROMPT = """You are an MQM-style evaluator for legal and regulatory machine
 translation.
 
 Evaluate the candidate translation against the source and reference. Focus on preservation of legal
 effect, terminology, defined terms, obligations, prohibitions, permissions, conditions, exceptions,
-scope, institutional names, citations, dates, numbers, omissions, hallucinations, and target-language
+scope, institutional names, citations, dates, numbers, omissions, \
+hallucinations, and target-language
 fluency. Penalize errors that change rights, duties, legal scope, or a referenced instrument more
 strongly than harmless wording differences.
 
@@ -97,7 +101,8 @@ Use these severities:
 - minor: local wording or style issue that does not change legal meaning;
 - major: mistranslation, omission, wrong terminology, reference/date/number issue, or fluency issue
     that changes or obscures legal meaning;
-- critical: a change to a right, duty, prohibition, permission, condition, exception, legal scope, or
+- critical: a change to a right, duty, prohibition, permission, condition, exception, \
+legal scope, or
     institutional/legal identity that could materially alter the legal effect.
 
 Return only valid JSON with this shape:
@@ -106,7 +111,8 @@ Return only valid JSON with this shape:
     "errors": [
         {
             "severity": "minor|major|critical",
-            "category": "accuracy|terminology|legal_effect|reference|number_date|omission|addition|fluency|style",
+            "category": "accuracy|terminology|legal_effect|reference|number_date|\
+omission|addition|fluency|style",
             "description": "short explanation"
         }
     ]
@@ -276,7 +282,8 @@ class OfficialBleurtScorer:
                 from bleurt import score  # type: ignore[reportMissingImports]
             except ImportError as exc:  # pragma: no cover - depends on optional install
                 raise RuntimeError(
-                    "BLEURT metric requested but the optional BLEURT package could not be imported. "
+                    "BLEURT metric requested but the optional BLEURT package "
+                    "could not be imported. "
                     "Install it with `uv sync --extra bleurt`."
                 ) from exc
             self._scorer = score.BleurtScorer(self.checkpoint)
@@ -401,8 +408,9 @@ def compute_translation_metrics(
     source_language: str = "xx",
     target_language: str = "xx",
     sentalign_comet_scorer: Any | None = None,
-    reference_assignment_metricx_scorer: Any | None = None,
-    sentalign_metricx_scorer: Any | None = None,
+    sentalign_bertscore_scorer: Any | None = None,
+    long_context_bertscore_scorer: Any | None = None,
+    long_context_term_bertscore_scorer: Any | None = None,
 ) -> dict[str, float]:
     selected_metrics = parse_metric_names(metric_names)
     metrics: dict[str, float] = {}
@@ -433,6 +441,60 @@ def compute_translation_metrics(
         metrics["bertscore"] = result.f1
         metrics["bertscore_precision"] = result.precision
         metrics["bertscore_recall"] = result.recall
+
+    for metric_name in (
+        "sentalign_bertscore", "long_context_bertscore", "long_context_term_bertscore_recall",
+    ):
+        if metric_name not in selected_metrics:
+            continue
+        from chem_machine_translation.evaluation.aligned_bertscore import (
+            LongContextBertScoreScorer,
+            SentAlignBertScoreScorer,
+        )
+
+        is_term_metric = metric_name == "long_context_term_bertscore_recall"
+        scoring_reference = reference
+        if is_term_metric:
+            reference_terms = reference_target_terms(
+                reference=reference, terminology=terminology or [],
+                term_groups=terminology_term_groups,
+            )
+            if not reference_terms:
+                continue
+            scoring_reference = "; ".join(reference_terms)
+            scorer = long_context_term_bertscore_scorer or LongContextBertScoreScorer()
+        elif metric_name == "sentalign_bertscore":
+            scorer = sentalign_bertscore_scorer or SentAlignBertScoreScorer()
+        else:
+            scorer = long_context_bertscore_scorer or LongContextBertScoreScorer()
+        result = scorer.score_document(
+            prediction=prediction, reference=scoring_reference, target_language=target_language,
+        )
+        prefix = "long_context_term_bertscore" if is_term_metric else metric_name
+        if result.score is not None:
+            metrics[metric_name] = result.recall if is_term_metric else result.score
+            metrics[f"{prefix}_precision"] = result.precision
+            metrics[f"{prefix}_recall"] = result.recall
+            if is_term_metric:
+                metrics[f"{prefix}_f1"] = result.score
+        metrics[f"{metric_name}_null_alignment_ratio"] = result.null_alignment_ratio
+        metrics[f"{metric_name}_unscored"] = float(result.score is None)
+        for name in ("total_blocks", "matched_blocks", "scored_blocks", "excluded_blocks"):
+            metrics[f"{metric_name}_{name}"] = float(result.coverage[name])
+        for side in ("prediction", "reference"):
+            for name in ("scored_percentage", "excluded_percentage"):
+                value = result.coverage[side][name]
+                if value is not None:
+                    metrics[f"{metric_name}_{side}_{name}"] = value
+        if metric_details is not None:
+            metric_details[metric_name] = asdict(result)
+        if is_term_metric:
+            metrics[f"{prefix}_reference_term_count"] = float(len(reference_terms))
+            if metric_details is not None:
+                metric_details[metric_name].update(
+                    score=result.recall, f1=result.score, reference_terms=list(reference_terms),
+                )
+                metric_details[metric_name]["config"]["primary_statistic"] = "recall"
 
     if "bleurt" in selected_metrics:
         if bleurt_scorer is None:
@@ -498,30 +560,6 @@ def compute_translation_metrics(
                 for name, value in values.items():
                     if value is not None:
                         metrics[f"{metric_name}_{side}_{name}"] = float(value)
-        if metric_details is not None:
-            metric_details[metric_name] = asdict(result)
-
-    for metric_name in ("reference_assignment_metricx", "sentalign_metricx"):
-        if metric_name not in selected_metrics:
-            continue
-        if source is None:
-            raise ValueError("Aligned MetricX metric requires source text.")
-        from chem_machine_translation.evaluation.aligned_metricx import (
-            ReferenceAssignmentMetricXScorer,
-            SentAlignMetricXScorer,
-        )
-
-        scorer = (
-            sentalign_metricx_scorer or SentAlignMetricXScorer()
-            if metric_name == "sentalign_metricx"
-            else reference_assignment_metricx_scorer or ReferenceAssignmentMetricXScorer()
-        )
-        result = scorer.score_document(
-            source=source, prediction=prediction, reference=reference,
-            source_language=source_language, target_language=target_language,
-        )
-        metrics[metric_name] = result.score
-        metrics[f"{metric_name}_null_alignment_ratio"] = result.null_alignment_ratio
         if metric_details is not None:
             metric_details[metric_name] = asdict(result)
 

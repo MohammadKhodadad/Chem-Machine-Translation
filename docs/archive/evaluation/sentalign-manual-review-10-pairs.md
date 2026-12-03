@@ -1,8 +1,11 @@
 # SentAlign Manual Alignment Review: 41 Pairs, All 11 Available Language Directions
 
+Historical review. For current setup and usage, see the
+[evaluation guide](../../evaluation-metrics.md).
+
 Forty-one actual source-reference alignment links from the saved SentAlign run, plus a separately labeled manual regrouping for sample 04. No alignment model was rerun and none of the original paired texts was corrected or shortened. The separate Copilot reviews below add English meaning paraphrases, not new benchmark translations.
 
-Source report: [reports/real_document_metrics/sentalign_three_per_language_20261124.json](../reports/real_document_metrics/sentalign_three_per_language_20261124.json)
+Source report: [reports/real_document_metrics/sentalign_three_per_language_20261124.json](../../../reports/real_document_metrics/sentalign_three_per_language_20261124.json)
 Report SHA-256: `570ec45b3aa459ea8bb95f92f9678a0a1303a636eeafcf79f486daae0cf6c22c`
 
 ## Available Language-Pair Coverage

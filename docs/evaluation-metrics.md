@@ -44,8 +44,7 @@ We separate metrics into two groups:
 
 At the moment, the codebase implements `sequence_similarity`, BLEU, chrF, chrF2++,
 reference-based BERTScore, BLEURT, whole-record COMET, Reference Assignment COMET, SentAlign-COMET,
-Reference Assignment MetricX-24, SentAlign-MetricX-24,
-reference-free COMETKiwi QE, XCOMET-XL, strict and
+SentAlign and whole-document long-context BERTScore, reference-free COMETKiwi QE, XCOMET-XL, strict and
 variant-aware target-side terminology coverage, term-only BERTScore recall, strict and variant-aware
 source-conditioned terminology success rates, and optional `fsp_mqm` LLM judging. The benchmark
 builders can generate terminology mappings in manifest rows. Terminology consistency is not wired into
@@ -67,20 +66,24 @@ Implemented in code:
   use corpus chrF2++.
 - `bertscore`: contextual token-alignment F1 with `xlm-roberta-large`. It also records precision and
   recall; it is not whole-text embedding cosine similarity.
+- `sentalign_bertscore`: source-free SentAlign reference/candidate pairing followed by token-checked
+  XLM-R-large BERTScore, explicit gaps and equal-block aggregation. Opt-in only.
+- `long_context_bertscore`: source-free whole-document BERTScore-style token matching with
+  BGE-M3, layer 24 and an 8192-token budget. Custom encoder variant, not calibrated standard
+  XLM-R BERTScore. No sentence alignment. Opt-in only.
 - `bleurt`: optional reference-based BLEURT score from a local BLEURT checkpoint. It is selectable,
   but excluded from defaults because its TensorFlow-based package is an optional Git dependency.
 - `term_bertscore_recall`: multilingual BERTScore recall from selected curated reference target terms
-  to the full prediction. It is a soft term-retention metric, not precision or F1.
+  to the full prediction, without SentAlign. It is a soft term-retention metric, not precision or F1.
+- `long_context_term_bertscore_recall`: the same curated reference-term recall with BGE-M3 token
+  embeddings and a checked 8192-token budget per input. No sentence alignment or source text.
+  A custom encoder variant, not calibrated standard BERTScore. Opt-in only.
 - `comet`: reference-based COMET with `Unbabel/wmt22-comet-da`, useful for semantic MT quality.
 - `reference_assignment_comet`: our custom reference-anchored, order-unrestricted one-to-one
   sentence matching followed by COMET and explicit gap penalties. Opt-in only.
 - `sentalign_comet`: official SentAlign 2.0.0 monotonic many-to-many matching in our
   reference-anchored COMET protocol. Uses BGE-M3/CLS in this project. Opt-in only.
 - `aligned_comet`: legacy alias of `reference_assignment_comet`, not a fourth method.
-- `reference_assignment_metricx`: the same custom one-to-one reference assignment followed by
-  MetricX-24 error scoring. Native 0-25 scale, lower is better. Opt-in only.
-- `sentalign_metricx`: the same official SentAlign reference-span closure followed by MetricX-24
-  error scoring. Native 0-25 scale, lower is better. Opt-in only.
 - `cometkiwi_qe`: reference-free COMET quality estimation with `Unbabel/wmt22-cometkiwi-da`. It uses
   source and prediction only, so it is useful when a trusted reference is unavailable or reference overlap
   would be misleading.
@@ -105,8 +108,11 @@ Implemented in code:
 | chrF | `chrf` | prediction, reference | No |
 | chrF2++ | `chrf2++` | prediction, reference | Yes |
 | BERTScore | `bertscore` | prediction, reference | Full default |
+| SentAlign BERTScore | `sentalign_bertscore` | prediction, reference, target language; SentAlign extra | Optional |
+| Long-context BERTScore | `long_context_bertscore` | prediction, reference | Optional |
 | BLEURT | `bleurt` | prediction, reference, local checkpoint | Optional |
 | Term BERTScore recall | `term_bertscore_recall` | prediction, reference, manifest terminology | Full default |
+| Long-context term BERTScore recall | `long_context_term_bertscore_recall` | prediction, reference, manifest terminology | Optional |
 | Reference-based COMET | `comet` | source, prediction, reference | Full default |
 | Reference Assignment COMET | `reference_assignment_comet` | source, prediction, reference | Optional |
 | SentAlign-COMET | `sentalign_comet` | source, prediction, reference; SentAlign extra | Optional |
@@ -121,6 +127,36 @@ Implemented in code:
 
 The four terminology metrics return no row score when no applicable manifest terms remain after
 filtering. Reports should retain their applicable-row count when comparing systems.
+
+### One Evaluation Configuration
+
+The [document comparison preset](../config/evaluation/document_metrics.toml) selects ordinary
+BERTScore/COMET, SentAlign-COMET, aligned and whole-document BERTScore, and standard/long-context
+term BERTScore recall in one file. Default metric selections are unchanged. To run it through the
+manifest evaluator:
+
+```powershell
+uv run --no-sync python scripts/evaluate_parallel_manifest.py `
+  --dataset-dir <dataset-dir> --output <report.jsonl> `
+  --evaluation-config config/evaluation/document_metrics.toml `
+  --translator one-shot
+```
+
+This command generates translations and requires the configured provider credentials. Omitting
+`--translator one-shot` uses the existing dry-run source-copy translator, not real translation.
+Explicit `--metric` flags replace the config's metric selection; other explicitly supplied scorer
+flags override the corresponding top-level settings. Legacy per-metric config flags remain
+available and override their tables. Experiment configurations can reference the same file with
+`[evaluation] config = "config/evaluation/document_metrics.toml"`.
+
+SentAlign-based BERTScore reuses the alignment settings in `[sentalign_comet]`; it does not use
+COMET scoring or require source text. Its scorer settings live in `[sentalign_bertscore]`.
+Whole-document scorer settings live in `[long_context_bertscore]`; long-context term recall uses
+`[long_context_term_bertscore]`. Neither term-recall variant uses SentAlign. Identical whole-document
+and term long-context settings share one lazy BGE-M3 scorer within a run.
+See the [document BERTScore guide](bertscore-document-metrics.md) for aggregation, token limits,
+coverage, imports and interpretation. The preset's exclusion settings apply to the checked
+document metrics; ordinary `bertscore` and whole-record `comet` retain their existing behavior.
 
 ### BLEURT
 
@@ -174,6 +210,55 @@ Here g defaults to zero. A block with ten sentences still has the weight of one 
 quantities are not percentages of translated content, and raw scores across differently grouped
 methods should not be interpreted as interchangeable quality scales.
 
+### Generated Translation / Reference Alignment Review
+
+The 2026-12-02 inspection aligned actual saved GPT-5.4-mini translations with their
+target-language references, not original sources or reference-identical controls.
+All 65 spaCy/default-cap-4 and 68 Stanza/cap-8 matched links were reviewed.
+Using the subjective correspondence rubric (9-10 good, 8 acceptable but not good,
+0-7 bad / needs attention), the observed distributions are:
+
+| Reviewed match quality | spaCy / cap 4 | Stanza / cap 8 |
+| --- | --- | --- |
+| Good: 9-10 | 54/65 (83.08%) | 59/68 (86.76%) |
+| Acceptable, not good: 8 | 5/65 (7.69%) | 6/68 (8.82%) |
+| Bad / needs attention: 0-7 | 6/65 (9.23%) | 3/68 (4.41%) |
+
+Percentages use each setup's matched-link count as denominator, excluding unmatched
+spans. They include 17 spaCy and 12 Stanza fragments/headings, which can agree without
+being useful standalone scoring units. Low correspondence can reflect defective
+references or sources, not wrong passage selection or a model translation error.
+These are AI-assisted inspection judgments, not SentAlign scores, COMET scores,
+independent human labels, or estimated general alignment/translation accuracy.
+Rounding can prevent a column from summing to exactly 100%.
+
+The seven translations come from five underlying documents in these saved reports:
+
+| Saved translation report | Selected records | Directions |
+| --- | --- | --- |
+| [Verified Google Patents](../reports/google-patents-multidirectional-60-gpt-5.4-mini-all-metrics-verified.jsonl) | 3 | en-de, de-en, en-fr |
+| [Eurolex](../reports/eurolex-source-pairs-10-gpt-5.4-mini.jsonl) | 3 | de-en, de-fr, en-de |
+| [Earlier Google Patents](../reports/google-patents-source-pairs-10-gpt-5.4-mini.jsonl) | 1 | en-zh |
+
+Each pair uses `predicted_translation` and `ground_truth_translation`; the original
+`source_text` is context only. Selection takes the first eligible record per target
+language per input report, with at most two records per target overall. It rejects
+blank fields, exact equalities among the three texts, and normalized source/reference
+near-copies with character similarity >=0.9. This is not language identification.
+Spanish was excluded after German references mislabeled as Spanish were found.
+No new translations were generated and no COMET scoring was run for this inspection.
+
+The selection is small and nonrandom; three patent directions reuse one document.
+The setups change both segmentation and merge limit and produce different units.
+Their percentages therefore do not establish that Stanza halves translation errors
+or improves general alignment accuracy.
+
+See the archived [full paired texts](archive/evaluation/sentalign-generated-reference-review.md),
+[link-by-link analysis](archive/evaluation/sentalign-generated-reference-analysis.md), and
+[saved results with report lines, hashes and offsets](../reports/real_document_metrics/sentalign_generated_reference_20261202.json).
+The separate [SentAlign-COMET guide](sentalign-comet-guide.md) explains the algorithm,
+imports, configuration, and alignment-only versus full-scoring usage.
+
 ## Ordinary COMET
 
 `comet` sends a row's complete `source`, `prediction`, and `reference` strings to the official
@@ -221,6 +306,17 @@ of document-wide coherence or terminology consistency.
 The default segmenter is spaCy's language-neutral rule-based sentencizer, applied within paragraphs;
 it needs no language-model downloads. Language-specific pretrained spaCy pipelines can be selected
 via `segmenter_models`, for example `{ de = "de_core_news_sm" }`, after installing those models.
+Alternatively, set `segmenter_backend = "stanza"` with an empty `segmenter_models` mapping to use
+language-specific learned sentence boundaries. Stanza processes the complete original input;
+its token offsets select exact input slices rather than normalized model text. The adapter rejects
+overlapping offsets or uncovered non-whitespace content. It never silently falls back to spaCy.
+Tokenizer pipelines are loaded lazily per language on CPU, without POS tagging or dependency parsing.
+Resources must already be installed: evaluation disables automatic Stanza downloads. For example,
+explicitly install the English tokenizer with
+`uv run --no-sync python -c "import stanza; stanza.download('en', processors='tokenize')"`.
+Install the corresponding resources for every evaluated language; use `stanza_model_dir` if they
+are outside Stanza's default resource directory. Pin the Stanza version and retain the same model
+resources when comparing runs. Sentence indices from different segmenters are not interchangeable.
 BGE-M3 is documented as supporting more than 100 languages, including the benchmark languages
 en/de/es/fr/pt/ru/zh/ja, but domain-specific alignment quality remains unverified.
 
@@ -406,7 +502,7 @@ SentAlign's upstream documentation warns that encoder changes require cutoff tun
 
 ### Triple Construction And Safety
 
-1. Use the same paragraph-aware segmenter and align reference-to-source and reference-to-candidate
+1. Use the same configured segmenter and align reference-to-source and reference-to-candidate
   separately through official `SentAlign.align`. Retain null links, not only matched pairs.
 2. Reject duplicate, missing, out-of-range, noncontiguous, or empty sentence-index links.
 3. Where the two alignments group reference sentences differently, form the common coarsening:
@@ -420,8 +516,8 @@ SentAlign's upstream documentation warns that encoder changes require cutoff tun
 5. Reuse the same reference-based COMET checkpoint, 510-token checks on **every complete grouped
   input before scoring**, zero scores for incomplete blocks, and equal-block averaging.
 
-COMET inputs are never silently truncated. Connected reference groups can grow beyond four
-sentences even though each pairwise link is capped at four; an oversized scoring group raises an
+COMET inputs are never silently truncated. Connected reference groups can exceed the configured
+pairwise sentence cap (four by default); an oversized scoring group raises an
 error rather than being silently split or truncated. Unlike our custom embedding wrapper, upstream
 SentAlign may truncate embedding inputs at its configured budget. This limitation is recorded in
 the audit and is distinct from COMET scoring safety.
@@ -440,6 +536,28 @@ concatenation/length penalties, and the configured cutoff influence whether the 
 span or skips text. This is not a linear assignment over individual sentence vectors, and the
 cutoff is not a COMET quality threshold. We use the upstream algorithm rather than recreating
 its path search in this repository.
+
+The [experimental Stanza preset](../config/evaluation/sentalign_comet_stanza.toml) combines learned
+segmentation with `max_concatenations = 8`, allowing unequal sentence structures to form larger links.
+It keeps the existing cutoff, length penalties, null handling, and strict COMET budget. This is a
+general-purpose alternative, not a calibrated replacement for the baseline: larger search spaces can
+over-merge unrelated content, cost more memory/time, and create oversized COMET groups. For an isolated
+segmentation comparison, set its `max_concatenations` back to 4. Benchmark texts are never repaired or
+rewritten, and no domain-specific abbreviation lists or reviewed-word exceptions are used.
+
+Additional upstream controls are exposed under `[sentalign_comet]`: `free_concatenations`,
+`maximum_length_words`, `penalty_after_words`, `penalty_per_word`, `pathfinder`, `pathfinder_options`,
+`reward`, and `length_prior`. Pathfinder choices are `sentalign-dp` (the unchanged default), `vecalign`,
+`chain`, and `galechurch`; reward choices are `sentalign` and `squared-cosine`. Rewards and length priors
+belong to `sentalign-dp`; the latter requires `squared-cosine` and can hurt incomplete translations.
+Changing only the reward does not change our explicit cutoff: set the desired `score_cutoff` too
+(upstream uses 0.3 for squared-cosine, versus 0.4 for sentalign). These are not quality thresholds.
+For Vecalign, cutoff and SentAlign postprocessing do not apply; its merge size is controlled separately
+by `[sentalign_comet.pathfinder_options]`, for example `alignment_max_size = 8` permits links whose
+two sides total at most eight sentences and requires `max_concatenations >= 7`.
+Keep the baseline and compare boundary-only, merge-only, and algorithm changes separately on held-out
+human-reviewed pairs. Retained-content checks establish integrity, not better semantic pairing;
+changing group sizes also changes metric weighting. Translation/extraction defects remain defects.
 
 For a split R1-to-(C1,C2), the adapter can concatenate C1 and C2 into one candidate input and
 score it against R1 and its source. For a merge (R1,R2)-to-C1, it can concatenate the associated
@@ -1356,103 +1474,6 @@ uv run --no-sync python scripts/audit_comet_input_coverage.py `
 `--only-dataset` restricts the requested dataset; `--limit-per-dataset` is available for smoke
 checks and explicitly marks the report as not requesting every manifest record. Neither option
 was used for the full-benchmark results above.
-
-## Aligned MetricX-24
-
-Two additional opt-in metrics reuse our existing alignment methods with a different scoring
-backend: `reference_assignment_metricx` and `sentalign_metricx`. The implementation is in
-[aligned_metricx.py](../src/chem_machine_translation/evaluation/aligned_metricx.py), with a
-[shared preset](../config/evaluation/aligned_metricx.toml). Existing COMET metrics, defaults,
-alignment policies, and historical scores are unchanged. These variants are not SEGALE.
-
-### Model And Score Semantics
-
-The default model is `google/metricx-24-hybrid-xl-v2p6`, using the official `google/mt5-xl`
-tokenizer. Its mT5 backbone covers all eight languages in our built datasets. Published MetricX-24
-results include en-to-de, en-to-es, and ja-to-zh; this does not establish equal quality across
-our directions or chemistry/legal domains. See the
-[model card](https://huggingface.co/google/metricx-24-hybrid-xl-v2p6),
-[official model implementation](https://github.com/google-research/metricx/blob/main/metricx24/models.py),
-and [official input preparation](https://github.com/google-research/metricx/blob/main/metricx24/predict.py).
-
-MetricX produces an **error score from 0 to 25, lower is better**. We retain this native scale:
-
-- Complete aligned blocks receive MetricX scores.
-- All gap states receive `metricx.null_score`, **25 by default**, not COMET's zero.
-- The document score remains the equal-block arithmetic mean, including gap penalties.
-- The null-alignment ratio is still reported separately, alongside all original block states,
-  indices, and SentAlign link/closure audits.
-
-The range alone does not make the score a calibrated percentage or make scores from different
-aligners directly interchangeable. Partial gaps absorbed inside a complete SentAlign group retain
-the existing policy: score the whole group and preserve the partial-null indices in its audit.
-They do not receive additional per-sentence gap penalties.
-
-### Combined Input Budget And Inference
-
-Each complete block is serialized as one sequence:
-
-```text
-source: <source span> candidate: <candidate span> reference: <reference span>
-```
-
-The default budget is **1,536 combined tokens**, including prefixes and the tokenizer's EOS.
-It is not a separate 1,536-token allowance per side. All matched blocks are checked without
-truncation before model weights are loaded or inference begins. Oversized blocks raise a clear
-error; merging does not bypass this guard. EOS is removed only after validating the complete
-encoded sequence, matching the official prediction protocol; padding does not remove text.
-
-The backend uses Hugging Face's standard `MT5ForConditionalGeneration` checkpoint layout with a
-single zero decoder token, reads logit index `250089` (`<extra_id_10>`), and clips it to [0, 25],
-matching the official MetricX-24 regression computation. It does not generate a translation or
-interpret generated text as a score. A tiny, randomly initialized mT5 test verifies the logit
-calculation against the explicit encoder/decoder computation; it is not a quality benchmark.
-The numeric regression index is fixed by the checkpoint. The actual mT5 SentencePiece vocabulary
-can include a leading word-boundary marker on its token name, so validation checks the token at
-index `250089`, not a literal-name lookup that can incorrectly return the unknown-token ID.
-
-The documented training input length is 1,536 across Large, XL, and XXL. Larger model variants
-do not automatically provide a longer trained context. Experiments above 1,536 require both a
-larger `max_input_tokens` and `allow_long_inputs = true`; this is explicit length extrapolation,
-not an assertion that the resulting scores remain reliable. See the
-[upstream warning](https://github.com/google-research/metricx#reference-based).
-
-### Configuration And Use
-
-The `[metricx]` section controls the common scoring backend. For compatibility and reuse, alignment
-settings still come from `[reference_assignment_comet]` (or its legacy `[aligned_comet]` alias)
-and `[sentalign_comet]`. Their COMET model, COMET batch/device, COMET token-limit, and COMET gap-score
-fields do not control MetricX scoring. The output audit omits those irrelevant COMET fields and
-records the actual MetricX model, input budget, gap score, and `score_direction = lower_is_better`.
-
-The preset selects both new metrics. It defaults to CPU and batch size 1 so it does not assume
-CUDA availability, but XL CPU inference is expensive. On compatible GPU hardware, edit `[metricx]`
-to use `device = "cuda"` and optionally the official
-`google/metricx-24-hybrid-xl-v2p6-bfloat16` checkpoint with `dtype = "bfloat16"`. The experiment
-pipeline and manifest CLI share one lazy MetricX model between the two variants within a run.
-Model weights are only requested if the explicitly selected metric reaches a matched block.
-
-The optional `metricx` extra declares SentencePiece/Protobuf tokenizer dependencies. SentAlign
-additionally needs the existing `sentalign` extra. Prepare these extras in the environment first;
-avoid synchronizing an existing environment blindly because it can remove separately installed
-spaCy language-model wheels. Once prepared:
-
-```powershell
-uv run --no-sync python scripts/evaluate_parallel_manifest.py `
-  --dataset-dir <dataset-dir> --output <new-report.jsonl> `
-  --metric reference_assignment_metricx --metric sentalign_metricx `
-  --metricx-config config/evaluation/aligned_metricx.toml
-```
-
-For experiment TOMLs, reference the same preset with `evaluation.config`, or include the two
-metric names and a nested `evaluation.metricx` table directly. Scores and audits are written under
-the selected metric names, with `<metric>_null_alignment_ratio` as the companion numeric field.
-
-These metrics retain the alignment limitations described above: long individual sentences,
-SentAlign's word limits, and oversized final groups can still prevent meaningful/full scoring.
-Adding MetricX is not the lossless budget-splitting improvement proposed by the coverage audit.
-No real XL checkpoint inference or new human-correlation/quality comparison has been run as part
-of this integration; the old COMET comparison tables are not MetricX results.
 
 ## SEGALE
 

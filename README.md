@@ -57,6 +57,13 @@ The guide also explains [SEGALE](docs/evaluation-metrics.md#segale), a separate 
 using source-to-candidate Vecalign with adaptive penalty selection. SEGALE was not run in our
 comparison and neither implemented variant is an exact reproduction of it.
 
+For focused usage, see the [BERTScore guide](docs/bertscore-document-metrics.md) and
+[SentAlign-COMET guide](docs/sentalign-comet-guide.md). The single
+[comparison config](config/evaluation/document_metrics.toml) selects the document and term
+variants together. Historical reviews are archived separately:
+[generated/reference analysis](docs/archive/evaluation/sentalign-generated-reference-analysis.md)
+and [paired Stanza review](docs/archive/evaluation/sentalign-paired-review-stanza-41.md).
+
 ## Standard Terminology Pipeline
 
 The standard benchmark terminology setup is target-side and has three stages.

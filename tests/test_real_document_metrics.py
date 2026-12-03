@@ -43,6 +43,75 @@ REAL_DOCUMENTS = json.loads(
 )["documents"]
 
 
+@pytest.mark.parametrize("renderer_name", ["render_review", "render_comparison_review"])
+def test_review_report_links_follow_archive_output_path(tmp_path, renderer_name):
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        import export_sentalign_manual_review as exporter
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+    report_path = tmp_path / "reports" / "snapshot.json"
+    output_path = tmp_path / "docs" / "archive" / "evaluation" / "review.md"
+    rendered = getattr(exporter, renderer_name)(
+        [], report_path, "snapshot", output_path=output_path,
+    )
+    assert "](../../../reports/snapshot.json)" in rendered
+    assert rendered.endswith("\n")
+    assert not rendered.endswith("\n\n")
+
+
+def test_generated_reference_selection_rejects_source_near_copies(tmp_path):
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from evaluate_generated_reference_alignment import select_generated_cases
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    source = "Original source material with detailed technical conditions."
+    base = {"source_text": source, "predicted_translation": "Generated German text.",
+            "ground_truth_translation": source + " -", "model": "saved-model",
+            "source_id": "bad-reference", "direction": "en-de",
+            "metadata": {"target_language_code": "de"}}
+    valid = {**base, "source_id": "valid-reference",
+             "ground_truth_translation": "Distinct real German reference."}
+    path = tmp_path / "saved.jsonl"
+    path.write_text("\n".join(json.dumps(row) for row in (base, valid)), encoding="utf-8")
+    selected = select_generated_cases([path])
+    assert len(selected) == 1
+    assert selected[0]["source_id"] == "valid-reference"
+    assert selected[0]["input_line"] == 2
+
+
+def test_generated_reference_alignment_uses_prediction_not_original_source():
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from evaluate_generated_reference_alignment import align_generated_case
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+    class Segmenter:
+        def segment(self, text, language):
+            assert language == "de"
+            return [text]
+
+    class Scorer:
+        segmenter = Segmenter()
+
+        def _align(self, left, right):
+            assert left == ["Real target."]
+            assert right == ["Generated translation."]
+            self._alignment_audits.append({"links": [{"src": [0], "trg": [0]}]})
+
+    result = align_generated_case({
+        "case_id": "generated-01", "target_language": "de",
+        "original_source_text": "Must never be aligned here.",
+        "generated_translation": "Generated translation.", "reference_target": "Real target.",
+    }, Scorer())
+    assert result["sentences"]["generated"][0]["text"] == "Generated translation."
+    assert "source" not in result["sentences"]
+    assert result["summary"]["generated"]["paired_text_percentage"] == 100
+
+
 def test_sentalign_comparison_selects_three_distinct_length_strata_per_language():
     sys.path.insert(0, str(SCRIPTS))
     try:
@@ -74,6 +143,43 @@ def test_sentalign_comparison_selects_three_distinct_length_strata_per_language(
         ]
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_alignment_comparison_tracks_original_offsets_and_text_coverage(broken):
+    from hashlib import sha256
+
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from evaluate_sentalign_filter_comparison import alignment_inputs, describe_alignment
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+    class Segmenter:
+        def segment(self, text, language):
+            return text.strip().split("\n")
+
+    source, reference = " First.\nSecond. ", "Target."
+    row = {
+        "case_id": "test", "source_language": "en", "target_language": "de",
+        "source_text": source, "reference_text": reference,
+        "source": "en:" + sha256(source.encode()).hexdigest(),
+        "reference": "de:" + sha256(reference.encode()).hexdigest(),
+    }
+    inputs = alignment_inputs(row, Segmenter())
+    assert inputs["source"] == [
+        {"text": "First.", "start": 1, "end": 7},
+        {"text": "Second.", "start": 8, "end": 15},
+    ]
+    links = [{"src": [0], "trg": [0], "score": 0.8}]
+    if broken:
+        with pytest.raises(ValueError, match="exactly once"):
+            describe_alignment(inputs, links)
+    else:
+        result = describe_alignment(inputs, links + [{"src": [], "trg": [1], "score": 0.0}])
+        assert result["summary"]["paired_links"] == 1
+        assert result["summary"]["source"]["paired_text_percentage"] == pytest.approx(600 / 13)
+        assert result["summary"]["reference"]["paired_text_percentage"] == 100
+
+
 @pytest.mark.parametrize("changed", [None, "audit", "cases"])
 def test_sentalign_comparison_resume_checks_audit_and_selected_cases(changed):
     sys.path.insert(0, str(SCRIPTS))
@@ -92,6 +198,147 @@ def test_sentalign_comparison_resume_checks_audit_and_selected_cases(changed):
             validate_resume(report, "original", cases)
     else:
         validate_resume(report, "original", cases)
+
+
+@pytest.mark.parametrize("changed", [None, "baseline_sha256", "versions", "settings", "text",
+                                     "baseline_links", "coverage"])
+def test_alignment_resume_preserves_completed_work_and_rejects_changed_inputs(changed):
+    from copy import deepcopy
+
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from evaluate_sentalign_filter_comparison import (
+            describe_alignment,
+            validate_alignment_resume,
+        )
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    inputs = {
+        side: [{"text": "Original.", "start": 0, "end": 9}]
+        for side in ("source", "reference")
+    }
+    result = describe_alignment(inputs, [{"src": [0], "trg": [0], "score": 0.9}])
+    expected = {
+        "baseline_sha256": "original", "seed": 42, "torch_threads": 4,
+        "versions": {"stanza": "pinned"},
+        "variants": {"stanza_original_cap": {"max_concatenations": 4}},
+        "results": [{"case_id": "zh-1", "source_text": "Original.",
+                     "variants": {"baseline": result}}],
+    }
+    saved = deepcopy(expected)
+    saved["results"][0]["variants"]["stanza_original_cap"] = deepcopy(result)
+    saved["variants"]["stanza_original_cap"]["backend_config"] = {"max_concatenations": 4}
+    if changed in {"baseline_sha256", "versions"}:
+        saved[changed] = "changed"
+    elif changed == "settings":
+        saved["variants"]["stanza_original_cap"]["max_concatenations"] = 8
+    elif changed == "text":
+        saved["results"][0]["source_text"] = "Changed."
+    elif changed == "baseline_links":
+        saved["results"][0]["variants"]["baseline"]["links"][0]["score"] = 0.1
+    elif changed == "coverage":
+        saved["results"][0]["variants"]["stanza_original_cap"]["links"][0]["trg"] = []
+    before = deepcopy(saved)
+    if changed is None:
+        validate_alignment_resume(saved, expected)
+    else:
+        with pytest.raises(ValueError):
+            validate_alignment_resume(saved, expected)
+    assert saved == before
+
+
+def test_alignment_review_requires_completion_and_keeps_unmatched_original_text():
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from evaluate_sentalign_filter_comparison import describe_alignment, render_alignment_review
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    inputs = {
+        "source": [{"text": "First.  ", "start": 0, "end": 8},
+                   {"text": "Second.", "start": 9, "end": 16}],
+        "reference": [{"text": "Original target.", "start": 0, "end": 16}],
+    }
+    result = describe_alignment(inputs, [
+        {"src": [0], "trg": [0], "score": 0.9}, {"src": [], "trg": [1], "score": 0},
+    ])
+    report = {"completed": False, "baseline_sha256": "digest", "results": [{
+        "case_id": "zh-1", "direction": "en-zh", "variants": {
+            name: result for name in ("baseline", "stanza_original_cap", "stanza_expanded_cap")
+        },
+    }]}
+    with pytest.raises(ValueError, match="completed"):
+        render_alignment_review(report)
+    report["completed"] = True
+    text = render_alignment_review(report)
+    assert "zh-1: en-zh" in text
+    assert "Link 2: unmatched" in text
+    assert "~~~~text\nFirst.  \n~~~~" in text
+    assert "~~~~text\nSecond.\n~~~~" in text
+    assert "Overlapping baseline links: 2." in text
+    assert "Pooled characters" in text
+
+
+@pytest.mark.parametrize("mutation", [None, "unmatched", "missing_variant", "hash", "span"])
+def test_paired_review_maps_source_content_without_punctuation_overhang(mutation):
+    from copy import deepcopy
+    from hashlib import sha256
+
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        from export_sentalign_manual_review import (
+            render_comparison_review,
+            select_comparison_samples,
+        )
+    finally:
+        sys.path.remove(str(SCRIPTS))
+    source, target = "First. (Second.", "Target. Other."
+    baseline = {
+        "sentences": {
+            "source": [{"text": "First. (", "start": 0, "end": 8},
+                       {"text": "Second.", "start": 8, "end": 15}],
+            "reference": [{"text": "Target.", "start": 0, "end": 7},
+                          {"text": "Other.", "start": 8, "end": 14}],
+        }, "links": [{"src": [0], "trg": [0]}, {"src": [1], "trg": [1]}],
+    }
+    updated = deepcopy(baseline)
+    updated["sentences"]["source"] = [
+        {"text": "First.", "start": 0, "end": 6},
+        {"text": "(Second.", "start": 7, "end": 15},
+    ]
+    row = {
+        "case_id": "de-1", "doc_id": "document", "direction": "en-de",
+        "source_language": "en", "target_language": "de",
+        "source_text": source, "reference_text": target,
+        "source": "en:" + sha256(source.encode()).hexdigest(),
+        "reference": "de:" + sha256(target.encode()).hexdigest(),
+        "variants": {"baseline": baseline, "stanza_original_cap": updated},
+    }
+    report = {"baseline_sha256": "a" * 64, "results": [row]}
+    previous = ("Report SHA-256: `" + "a" * 64 + "`\n"
+                "| 01 | en-de | 9 | Aligned |\n"
+                "## Sample 01: English -> German\n"
+                "- case: `de-1`; raw source-alignment link: 1 (1-based).\n")
+    if mutation == "missing_variant":
+        del row["variants"]["stanza_original_cap"]
+    elif mutation == "hash":
+        row["source"] = "changed"
+    elif mutation == "span":
+        updated["sentences"]["source"][0]["text"] = "Changed."
+    elif mutation == "unmatched":
+        updated["links"][0]["src"] = []
+    if mutation in {"missing_variant", "hash", "span"}:
+        with pytest.raises(ValueError):
+            select_comparison_samples(report, previous)
+        return
+    samples = select_comparison_samples(report, previous)
+    assert len(samples) == 1
+    assert samples[0]["new_links"] == [0]
+    assert samples[0]["previous_score"] == 9
+    text = render_comparison_review(samples, Path("report.json"), "digest")
+    assert "First. (" in text
+    assert "First.\n~~~~" in text
+    assert "(Second." not in text
+    assert ("**Unmatched: no text on this side.**" in text) == (mutation == "unmatched")
 
 
 CHINESE_DOCUMENTS = json.loads(
