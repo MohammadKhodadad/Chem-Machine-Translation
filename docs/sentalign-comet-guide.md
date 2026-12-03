@@ -56,8 +56,8 @@ automatic download. Both segmentation and merge limit change between these setup
 so this comparison does not isolate either setting's effect. A cutoff of 0.4 is
 not a 40% correctness probability.
 
-The [experimental preset](../config/evaluation/sentalign_comet_stanza.toml) records
-the Stanza settings. Merely opening that file does not configure a Python scorer;
+The [four-metric preset](../config/evaluation/document_metrics.toml) records
+the Stanza settings and excludes overlong scoring blocks. Merely opening that file does not configure a Python scorer;
 pass the corresponding configuration when constructing it.
 
 ## Environment

@@ -28,7 +28,11 @@ from chem_machine_translation.experiment.config import (
     evaluation_config_from_mapping,
     load_mapping_from_file,
 )
-from chem_machine_translation.experiment.pipeline import build_document_bertscore_scorers
+from chem_machine_translation.experiment.pipeline import (
+    build_document_bertscore_scorers,
+    load_jsonl,
+    write_scores,
+)
 from chem_machine_translation.translation.terminology import ManifestTerminologyLayer
 from chem_machine_translation.translation.translators import build_translator
 from chem_machine_translation.utils.text import approximate_token_count, normalize_text
@@ -38,12 +42,21 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Evaluate a source.csv/target.csv/manifest.jsonl benchmark direction or a "
-            "multidirectional root dataset."
+            "multidirectional root dataset, or rescore saved prediction JSONL."
         ),
     )
-    parser.add_argument("--dataset-dir", type=Path, required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--dataset-dir", type=Path)
+    inputs.add_argument(
+        "--predictions", type=Path,
+        help="Score saved prediction JSONL without generating translations.",
+    )
     parser.add_argument("--manifest", type=Path, default=None)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--overwrite-scores", action="store_true",
+        help="Recompute an existing output when using --predictions.",
+    )
     parser.add_argument(
         "--evaluation-config", type=Path, default=None,
         help="One TOML for metric selection and scorer settings; CLI flags override it.",
@@ -117,7 +130,7 @@ def parse_args() -> argparse.Namespace:
         action="append",
         choices=TERMINOLOGY_TERM_GROUPS,
         default=None,
-        help="Terminology groups used by target terminology metrics. Defaults to verified.",
+        help="Terminology groups used by target terminology metrics. Defaults to refined.",
     )
     return parser.parse_args()
 
@@ -160,6 +173,22 @@ def evaluation_from_args(args):
 def main() -> None:
     args = parse_args()
     evaluation = evaluation_from_args(args)
+    metric_names = parse_metric_names(evaluation.metrics)
+    if args.predictions is not None:
+        if args.translator or args.strategy or args.manifest or args.use_manifest_terminology:
+            raise ValueError(
+                "Saved-prediction scoring does not accept translation/manifest options."
+            )
+        if args.predictions.resolve() == args.output.resolve():
+            raise ValueError("Prediction input and score output must be different files.")
+        reused = args.output.exists() and not args.overwrite_scores
+        rows = write_scores(
+            prediction_rows=load_jsonl(args.predictions), evaluation=evaluation,
+            scores_path=args.output, settings=load_settings(), overwrite=args.overwrite_scores,
+        )
+        action = "Reused existing scores for" if reused else "Scored"
+        print(f"{action} {len(rows)} saved predictions: {args.output}")
+        return
     for attribute in (
         "bertscore_model", "bertscore_batch_size", "bertscore_device", "bleurt_checkpoint",
         "comet_model", "cometkiwi_model", "xcomet_model", "comet_batch_size", "comet_gpus",
@@ -168,13 +197,12 @@ def main() -> None:
         setattr(args, attribute, getattr(evaluation, attribute))
     args.terminology_term_group = evaluation.terminology_groups
     settings = load_settings()
-    metric_names = parse_metric_names(evaluation.metrics)
     document_bertscore_scorers = build_document_bertscore_scorers(evaluation)
     manifest_rows = load_manifest_rows(args.manifest or discover_manifest(args.dataset_dir))
     translation_domain = resolve_translation_domain(args.translation_domain, manifest_rows)
     terminology_layer = (
         ManifestTerminologyLayer(
-            term_groups=tuple(args.terminology_term_group or ("verified",)),
+            term_groups=tuple(args.terminology_term_group or ("refined",)),
             max_terms=args.max_manifest_terminology_terms,
         )
         if args.use_manifest_terminology

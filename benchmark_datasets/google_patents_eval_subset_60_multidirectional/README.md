@@ -59,22 +59,12 @@ uv run --no-sync python scripts/evaluate_parallel_manifest.py `
   --model gpt-4.1-mini `
   --translation-domain chemistry `
   --use-manifest-terminology `
-  --metric sequence_similarity `
-  --metric bleu `
-  --metric chrf2++ `
-  --metric target_term_coverage `
-  --terminology-term-group verified `
+  --evaluation-config config/evaluation/cheap.toml `
   --max-manifest-terminology-terms 8 `
-  --output reports/google-patents-en-de-verified.jsonl
+  --output reports/google-patents-en-de.jsonl
 ```
 
-This 60-row subset is candidate/verified terminology, so the example uses `verified`. Final
-benchmark runs should use `refined` once the refiner has been applied. Add more
-`--terminology-term-group` flags for broader diagnostics:
-
-```powershell
---terminology-term-group refined `
---terminology-term-group verified `
---terminology-term-group llm `
---terminology-term-group algorithmic
-```
+This 60-row subset contains candidate/verified terminology only. All bundled presets and code
+defaults score only the final LLM-refined `refined` group, so this example has overlap scores but
+no terminology scores or refined prompt terms until the refiner has been applied. Earlier groups
+are not used as a fallback.

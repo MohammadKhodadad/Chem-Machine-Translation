@@ -14,6 +14,8 @@ def test_load_standard_experiment_config() -> None:
     assert config.model_runs[0].name == "opencode_deepseek_v4_flash_refined_terms"
     assert config.model_runs[0].provider == "opencode"
     assert config.model_runs[0].model == "deepseek-v4-flash"
+    assert config.evaluation.terminology_groups == ("refined",)
+    assert config.evaluation.terminology_metric_sets == ()
     assert config.evaluation.metrics == (
         "sequence_similarity",
         "bleu",
@@ -34,11 +36,8 @@ def test_load_luna_20_anchor_experiment_config() -> None:
     assert config.model_runs[0].llm_thinking == "disabled"
     assert config.model_runs[0].llm_reasoning_effort == "none"
     assert config.model_runs[0].prediction_workers == 4
-    assert [metric_set.name for metric_set in config.evaluation.terminology_metric_sets] == [
-        "all",
-        "verified_external",
-        "verified_external_refined",
-    ]
+    assert config.evaluation.terminology_groups == ("refined",)
+    assert config.evaluation.terminology_metric_sets == ()
 
 
 def test_run_experiment_generates_predictions_scores_and_summary(tmp_path: Path) -> None:
@@ -151,7 +150,9 @@ llm_curation = false
 ''',
         encoding="utf-8",
     )
-    config = load_experiment_config(write_experiment_config(tmp_path, benchmark_config_path, run_dir))
+    config = load_experiment_config(
+        write_experiment_config(tmp_path, benchmark_config_path, run_dir)
+    )
     first_result = run_experiment(config, settings=Settings(openai_api_key=None))
     predictions_path = first_result.model_results[0].predictions_path
     predictions_path.write_text(

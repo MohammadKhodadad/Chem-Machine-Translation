@@ -215,9 +215,9 @@ def test_segmentation_and_pairing_options_load_from_evaluation_mapping(tmp_path)
     assert evaluation.sentalign_comet.pathfinder_options == {"alignment_max_size": 8}
 
 
-def test_experimental_stanza_preset_keeps_safety_limits_and_uses_upstream_options():
+def test_document_preset_keeps_safety_limits_and_uses_upstream_options():
     sentalign_config = pytest.importorskip("sentalign.config")
-    path = Path(__file__).parents[1] / "config/evaluation/sentalign_comet_stanza.toml"
+    path = Path(__file__).parents[1] / "config/evaluation/document_metrics.toml"
     evaluation = evaluation_config_from_mapping(
         load_mapping_from_file(path), base_dir=path.parent,
     )
@@ -226,7 +226,7 @@ def test_experimental_stanza_preset_keeps_safety_limits_and_uses_upstream_option
     assert config.max_concatenations == 8
     assert config.free_concatenations == 2
     assert config.max_comet_tokens == 510
-    assert config.exclude_overlong_blocks is False
+    assert config.exclude_overlong_blocks is True
     upstream = sentalign_config.AlignConfig(**{
         name: getattr(config, name) for name in (
             "max_concatenations", "free_concatenations", "maximum_length_words",
@@ -624,11 +624,13 @@ def test_bundled_preset_loads_without_downloading_models(tmp_path):
     from chem_machine_translation.experiment.config import load_mapping_from_file
 
     config = evaluation_config_from_mapping(
-        load_mapping_from_file(Path("config/evaluation/aligned_comet.toml")),
+        load_mapping_from_file(Path("config/evaluation/context_safe_all.toml")),
         base_dir=tmp_path,
     )
-    assert config.metrics == ("aligned_comet",)
-    assert config.aligned_comet == AlignedCometConfig()
+    assert "reference_assignment_comet" in config.metrics
+    assert config.terminology_groups == ("refined",)
+    assert config.aligned_comet.segmenter_backend == "stanza"
+    assert config.aligned_comet.exclude_overlong_blocks
 
 
 @pytest.mark.parametrize("pooling", ["cls", "mean"])

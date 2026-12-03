@@ -45,7 +45,7 @@ DEFAULT_METRIC_NAMES = tuple(
     }
 )
 TERMINOLOGY_TERM_GROUPS = ("llm", "algorithmic", "verified", "refined")
-DEFAULT_TERMINOLOGY_TERM_GROUPS = ("verified",)
+DEFAULT_TERMINOLOGY_TERM_GROUPS = ("refined",)
 COMET_DEFAULT_MODEL = "Unbabel/wmt22-comet-da"
 COMETKIWI_DEFAULT_MODEL = "Unbabel/wmt22-cometkiwi-da"
 XCOMET_XL_DEFAULT_MODEL = "Unbabel/XCOMET-XL"

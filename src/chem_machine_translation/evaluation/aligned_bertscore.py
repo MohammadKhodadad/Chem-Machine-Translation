@@ -18,7 +18,7 @@ class BertScoreConfig:
     batch_size: int = 8
     device: str | None = None
     max_input_tokens: int = 512
-    exclude_overlong_blocks: bool = False
+    exclude_overlong_blocks: bool = True
     null_score: float = 0.0
 
     def __post_init__(self):
@@ -37,6 +37,7 @@ class LongContextBertScoreConfig(BertScoreConfig):
     model_name: str = "BAAI/bge-m3"
     num_layers: int | None = 24
     max_input_tokens: int = 8192
+    exclude_overlong_blocks: bool = False
 
 
 class TokenCheckedBertScoreScorer:

@@ -198,7 +198,7 @@ def test_real_bertscore_backend_with_tiny_encoder_without_downloads(monkeypatch)
     details = {}
     term_scores = compute_translation_metrics(
         long_text, "valve", metric_names=["long_context_term_bertscore_recall"],
-        terminology=[{"target_terms": ["valve"], "term_group": "verified"}],
+        terminology=[{"target_terms": ["valve"], "term_group": "refined"}],
         long_context_term_bertscore_scorer=scorer, metric_details=details,
     )
     term_details = details["long_context_term_bertscore_recall"]
@@ -239,8 +239,8 @@ def test_combined_preset_loads_all_document_metrics():
     path = Path(__file__).resolve().parents[1] / "config/evaluation/document_metrics.toml"
     evaluation = evaluation_config_from_mapping(load_mapping_from_file(path), base_dir=path.parent)
     assert set(evaluation.metrics) == {
-        "bertscore", "sentalign_bertscore", "long_context_bertscore", "comet", "sentalign_comet",
-        "term_bertscore_recall", "long_context_term_bertscore_recall",
+        "sentalign_bertscore", "long_context_bertscore", "sentalign_comet",
+        "long_context_term_bertscore_recall",
     }
     scorers = build_document_bertscore_scorers(evaluation)
     assert scorers["sentalign_bertscore_scorer"].config.num_layers == 17
@@ -248,6 +248,61 @@ def test_combined_preset_loads_all_document_metrics():
     assert not hasattr(scorers["sentalign_bertscore_scorer"].alignment, "comet")
     assert scorers["long_context_bertscore_scorer"].bertscore._backend is None
     assert scorers["long_context_term_bertscore_scorer"] is scorers["long_context_bertscore_scorer"]
+
+
+def test_only_three_bundled_presets_use_final_terminology_group():
+    from pathlib import Path
+
+    from chem_machine_translation.experiment.config import load_mapping_from_file
+
+    directory = Path(__file__).resolve().parents[1] / "config/evaluation"
+    paths = list(directory.glob("*.toml"))
+    assert {path.stem for path in paths} == {"cheap", "document_metrics", "context_safe_all"}
+    for path in paths:
+        config = evaluation_config_from_mapping(load_mapping_from_file(path), base_dir=path.parent)
+        assert config.terminology_groups == ("refined",)
+        assert config.terminology_metric_sets == ()
+
+
+def test_context_safe_preset_contains_four_metrics_and_checked_legacy_metrics():
+    from pathlib import Path
+
+    from chem_machine_translation.experiment.config import load_mapping_from_file
+
+    directory = Path(__file__).resolve().parents[1] / "config/evaluation"
+    presets = {}
+    for name in ("document_metrics", "context_safe_all"):
+        path = directory / f"{name}.toml"
+        presets[name] = evaluation_config_from_mapping(
+            load_mapping_from_file(path), base_dir=path.parent,
+        )
+    main = presets["document_metrics"]
+    broad = presets["context_safe_all"]
+    assert set(broad.metrics) == set(main.metrics) | {
+        "sequence_similarity", "bleu", "chrf", "chrf2++",
+        "terminology_success_rate", "variant_aware_terminology_success_rate",
+        "target_term_coverage", "variant_aware_target_term_coverage",
+        "reference_assignment_comet",
+    }
+    assert parse_metric_names(broad.metrics) == broad.metrics
+    assert broad.terminology_groups == main.terminology_groups
+    for field in ("sentalign_comet", "sentalign_bertscore", "long_context_bertscore",
+                  "long_context_term_bertscore"):
+        assert getattr(broad, field) == getattr(main, field)
+        assert getattr(broad, field).exclude_overlong_blocks
+    assert broad.aligned_comet.exclude_overlong_blocks
+    assert broad.aligned_comet.segmenter_backend == "stanza"
+
+
+def test_context_safe_preset_loads_through_experiment_reference():
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "config/evaluation/context_safe_all.toml"
+    config = evaluation_config_from_mapping({"config": str(path)}, base_dir=path.parent)
+    assert len(config.metrics) == 13
+    assert config.sentalign_comet.max_concatenations == 8
+    assert config.long_context_bertscore.exclude_overlong_blocks
+    assert config.long_context_term_bertscore.exclude_overlong_blocks
 
 
 def test_aligned_exclusion_keeps_other_pairs_and_reports_removed_characters():
@@ -291,8 +346,9 @@ def test_long_context_term_metric_uses_curated_terms_and_returns_recall_without_
         "full candidate", "valve closed",
         metric_names=["long_context_term_bertscore_recall"],
         terminology=[
-            {"target_terms": ["valve"], "term_group": "verified"},
-            {"target_terms": ["absent"], "term_group": "verified"},
+            {"target_terms": ["valve"], "term_group": "refined"},
+            {"target_terms": ["absent"], "term_group": "refined"},
+            {"target_terms": ["closed"], "term_group": "verified"},
             {"target_terms": ["closed"], "term_group": "llm"},
         ],
         long_context_term_bertscore_scorer=LongContextBertScoreScorer(bertscore_scorer=backend),
@@ -331,7 +387,7 @@ def test_long_context_term_metric_preserves_empty_and_excluded_results(
     details = {}
     scores = compute_translation_metrics(
         prediction, "valve", metric_names=[name],
-        terminology=[{"target_terms": ["valve"], "term_group": "verified"}],
+        terminology=[{"target_terms": ["valve"], "term_group": "refined"}],
         long_context_term_bertscore_scorer=LongContextBertScoreScorer(
             LongContextBertScoreConfig(exclude_overlong_blocks=True), bertscore_scorer=Scorer(),
         ),
@@ -365,7 +421,7 @@ def test_term_config_factory_and_pipeline_use_independent_long_context_settings(
     row = score_prediction_row(
         {"source_text": "unused", "predicted_translation": "candidate",
          "ground_truth_translation": "valve", "metadata": {"terminology": [
-             {"target_terms": ["valve"], "term_group": "verified"},
+             {"target_terms": ["valve"], "term_group": "refined"},
          ]}},
         evaluation=config, bertscore_scorer=None, bleurt_scorer=None, comet_scorer=None,
         cometkiwi_scorer=None, xcomet_scorer=None, mqm_judge=None, **scorers,

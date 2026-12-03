@@ -7,8 +7,10 @@ The default requires downloaded BERTScore, COMET, COMETKiwi, and XCOMET models, 
 terms where applicable, and an OpenAI-compatible API configuration for `fsp_mqm`; it incurs one
 judge request per evaluated row.
 
-`config/evaluation/default.toml` explicitly selects the same full suite. Use
-`config/evaluation/cheap.toml` when model downloads and LLM judge calls are not appropriate.
+There are three bundled evaluation presets: [four main metrics](../config/evaluation/document_metrics.toml),
+[all context-checked metrics](../config/evaluation/context_safe_all.toml), and
+[cheap checks](../config/evaluation/cheap.toml). Prefer an explicit preset rather than the bare CLI
+default. The cheap preset needs no model downloads or LLM judge calls.
 
 The metric registry and dispatch live in
 [metrics.py](../src/chem_machine_translation/evaluation/metrics.py).
@@ -51,9 +53,11 @@ builders can generate terminology mappings in manifest rows. Terminology consist
 `compute_translation_metrics` yet.
 
 Terminology metrics can filter manifest terms by `term_group`. The supported groups are `llm`,
-`algorithmic`, `verified`, and `refined`. The code-level default is `verified`; the standard
-evaluation configurations select `refined` terms. A metric set can also require `verified_by`
-evidence.
+`algorithmic`, `verified`, and `refined`. The code-level default and all three bundled
+evaluation presets select only `refined`, the final LLM-refiner output. All terminology
+metrics use this selection, without requiring external `verified_by` evidence and without
+falling back to earlier groups. Rows without applicable refined terms have no terminology score.
+Explicit custom configurations can still select historical groups for separate diagnostics.
 
 ## Current Status
 
@@ -130,10 +134,26 @@ filtering. Reports should retain their applicable-row count when comparing syste
 
 ### One Evaluation Configuration
 
-The [document comparison preset](../config/evaluation/document_metrics.toml) selects ordinary
-BERTScore/COMET, SentAlign-COMET, aligned and whole-document BERTScore, and standard/long-context
-term BERTScore recall in one file. Default metric selections are unchanged. To run it through the
-manifest evaluator:
+The [main document preset](../config/evaluation/document_metrics.toml) selects exactly four metrics:
+`sentalign_comet`, `sentalign_bertscore`, `long_context_bertscore`, and
+`long_context_term_bertscore_recall`. See the [short usage guide](document-metrics-quickstart.md)
+for inputs, saved-prediction scoring and language coverage. Global metric defaults are unchanged.
+For a broad rerun without unchecked whole-record neural scoring, use
+[context_safe_all.toml](../config/evaluation/context_safe_all.toml): 13 metrics including the four,
+checked Reference Assignment COMET, lexical metrics and terminology coverage/success rates.
+It omits unchecked whole-record BERTScore/COMET-family/BLEURT paths, the duplicate `aligned_comet`
+alias and the optional paid MQM judge.
+
+To rescore saved predictions without new translation calls:
+
+```powershell
+uv run --no-sync python scripts/evaluate_parallel_manifest.py `
+  --predictions <predictions.jsonl> --output <scores.jsonl> `
+  --evaluation-config config/evaluation/context_safe_all.toml --overwrite-scores
+```
+
+Use the four-only preset in the same command to run just the four. The overwrite flag forces
+recomputation; without it an existing output is reused. For new translations and scoring:
 
 ```powershell
 uv run --no-sync python scripts/evaluate_parallel_manifest.py `
@@ -320,8 +340,8 @@ resources when comparing runs. Sentence indices from different segmenters are no
 BGE-M3 is documented as supporting more than 100 languages, including the benchmark languages
 en/de/es/fr/pt/ru/zh/ja, but domain-specific alignment quality remains unverified.
 
-The [reference-assignment preset](../config/evaluation/reference_assignment_comet.toml)
-keeps the metric separate from existing defaults. The old aligned-comet preset still works.
+The [context-checked preset](../config/evaluation/context_safe_all.toml)
+includes reference-assignment COMET. The legacy `[aligned_comet]` table is still supported.
 All model IDs, CPU/GPU settings, batch sizes, sentence limits, token limits, pooling, and null
 penalties are configurable under `[reference_assignment_comet]` (or legacy `[aligned_comet]`).
 Model weights load lazily on the first scored
@@ -330,18 +350,19 @@ record. BGE-M3 and COMET downloads and inference require substantial memory and 
 ```powershell
 uv run --no-sync python scripts/evaluate_parallel_manifest.py `
   --dataset-dir <dataset-dir> --output <report.jsonl> `
-  --metric reference_assignment_comet `
-  --reference-assignment-comet-config config/evaluation/reference_assignment_comet.toml
+  --evaluation-config config/evaluation/context_safe_all.toml `
+  --metric reference_assignment_comet
 ```
 
 That script generates translations using its configured translator; its default `dry-run` copies
 the source and is only a pipeline check. Experiment TOMLs can reference the preset using
-`[evaluation] config = "config/evaluation/reference_assignment_comet.toml"` or supply
+`[evaluation] config = "config/evaluation/context_safe_all.toml"` or supply
 `[evaluation.reference_assignment_comet]`
 inline. Reference-only COMET checkpoints are required. Each matched input is checked with the
 actual COMET tokenizer against both the configured token budget and the encoder's effective limit.
-Over-budget embedding or scoring inputs raise errors instead of truncating; exceptionally long
-individual sentences must be split explicitly. `max_sentences` caps assignment memory use.
+Over-budget embedding inputs raise errors instead of truncating. The preset excludes over-budget
+scoring blocks with audit details; strict mode raises instead. Exceptionally long individual
+sentences must be split explicitly. `max_sentences` caps assignment memory use.
 
 `metric_details.reference_assignment_comet` preserves block texts, original sentence indices, match states,
 scores, scoring token counts, languages, and effective protocol settings. These fields distinguish
@@ -537,9 +558,10 @@ span or skips text. This is not a linear assignment over individual sentence vec
 cutoff is not a COMET quality threshold. We use the upstream algorithm rather than recreating
 its path search in this repository.
 
-The [experimental Stanza preset](../config/evaluation/sentalign_comet_stanza.toml) combines learned
+The [four-metric preset](../config/evaluation/document_metrics.toml) combines learned
 segmentation with `max_concatenations = 8`, allowing unequal sentence structures to form larger links.
-It keeps the existing cutoff, length penalties, null handling, and strict COMET budget. This is a
+It keeps the existing cutoff, length penalties, null handling, and checked COMET budget,
+excluding overlong scoring blocks without truncation. This is a
 general-purpose alternative, not a calibrated replacement for the baseline: larger search spaces can
 over-merge unrelated content, cost more memory/time, and create oversized COMET groups. For an isolated
 segmentation comparison, set its `max_concatenations` back to 4. Benchmark texts are never repaired or
@@ -618,7 +640,7 @@ required before using either custom composite for research claims.
 
 ### Configuration And Reproduction
 
-The [SentAlign preset](../config/evaluation/sentalign_comet.toml) uses `[sentalign_comet]`;
+The [four-metric preset](../config/evaluation/document_metrics.toml) uses `[sentalign_comet]`;
 experiment configurations can supply `[evaluation.sentalign_comet]` inline. All new metrics remain
 excluded from defaults. Install the optional component without replacing existing language wheels:
 
@@ -626,9 +648,8 @@ excluded from defaults. Install the optional component without replacing existin
 uv pip install --python .venv/Scripts/python.exe "sentalign==2.0.0"
 uv run --no-sync python scripts/evaluate_parallel_manifest.py `
   --dataset-dir <dataset-dir> --output <report.jsonl> `
-  --metric comet --metric reference_assignment_comet --metric sentalign_comet `
-  --reference-assignment-comet-config config/evaluation/reference_assignment_comet.toml `
-  --sentalign-comet-config config/evaluation/sentalign_comet.toml
+  --evaluation-config config/evaluation/context_safe_all.toml `
+  --metric comet --metric reference_assignment_comet --metric sentalign_comet
 uv run --no-sync python scripts/test_aligned_comet_long_prefix.py --compare-three --list-cases
 uv run --no-sync python scripts/test_aligned_comet_long_prefix.py --compare-three --output reports/aligned_comet_long_prefix/three_metric_bge_comparison_rerun.json
 ```

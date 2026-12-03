@@ -186,9 +186,10 @@ Terminology groups:
 - `llm`: target-side LLM candidate that appears in the target/reference text.
 - `algorithmic`: deterministic extractor candidate from Stanza/UD, XLM-R/NOBI, or spaCy.
 
-Use `--terminology-term-group verified` for candidate-only manifests. Use
-`--terminology-term-group refined --max-manifest-terminology-terms 8` once the final refiner stage
-has been applied.
+Evaluation defaults and all three bundled presets score terminology from `refined` only.
+Candidate-only manifests have no final-group terminology scores until the refiner is applied;
+there is no fallback to `verified` or raw `llm` terms. Use `--max-manifest-terminology-terms 8`
+when supplying the final terms to translation.
 
 The detailed `source` field keeps candidate and verifier provenance, such as
 `stanza_ud_dependency+xlmr_nobi+local_iate`. The `verified_by` field stores external evidence

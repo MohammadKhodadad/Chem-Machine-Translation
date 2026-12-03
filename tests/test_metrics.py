@@ -113,7 +113,7 @@ def test_parse_metric_names_defaults_to_all_general_metrics() -> None:
     assert "target_term_coverage" in DEFAULT_METRIC_NAMES
     assert "terminology_success_rate" in DEFAULT_METRIC_NAMES
     assert "fsp_mqm" in DEFAULT_METRIC_NAMES
-    assert DEFAULT_TERMINOLOGY_TERM_GROUPS == ("verified",)
+    assert DEFAULT_TERMINOLOGY_TERM_GROUPS == ("refined",)
     assert set(TERMINOLOGY_TERM_GROUPS) == {"llm", "algorithmic", "verified", "refined"}
 
 
@@ -213,7 +213,6 @@ def test_compute_translation_metrics_adds_term_bertscore_recall() -> None:
                 "decision": "keep_reference",
             },
         ],
-        terminology_term_groups=("refined",),
         metric_names=["term_bertscore_recall"],
         bertscore_scorer=scorer,
         metric_details=metric_details,
@@ -322,7 +321,9 @@ def test_unbabel_comet_scorers_use_expected_payloads_and_preserve_spans() -> Non
     kiwi_scorer._model = kiwi_model
 
     assert kiwi_scorer.score("source", "translation") == 0.73
-    assert kiwi_model.calls == [([{"src": "source", "mt": "translation"}], {"batch_size": 3, "gpus": 0})]
+    assert kiwi_model.calls == [
+        ([{"src": "source", "mt": "translation"}], {"batch_size": 3, "gpus": 0})
+    ]
 
     xcomet_model = _FakeCometModel(
         SimpleNamespace(
@@ -353,11 +354,13 @@ def test_compute_terminology_success_rate_matches_manifest_target_terms() -> Non
     terminology = [
         {
             "source_term": "gastrointestinal tract",
+            "term_group": "refined",
             "target_terms": ["tube digestif", "tractus gastro-intestinal"],
             "decision": "keep_both",
         },
         {
             "source_term": "phosphate-binder(s)",
+            "term_group": "refined",
             "target_terms": ["chélateurs du phosphate"],
             "decision": "keep_reference",
         },
@@ -428,6 +431,7 @@ def test_variant_aware_terminology_success_rate_accepts_external_candidate_varia
     terminology = [
         {
             "source_term": "European Economic Community",
+            "term_group": "refined",
             "target_terms": ["Communauté économique européenne"],
             "external_candidates": {"local_iate": ["CEE", "Communauté économique européenne"]},
             "decision": "keep_reference",
@@ -448,16 +452,19 @@ def test_compute_terminology_success_rate_uses_wmt_style_applicability_and_count
     terminology = [
         {
             "source_term": "fatty acid",
+            "term_group": "refined",
             "target_terms": ["acide gras"],
             "decision": "keep_reference",
         },
         {
             "source_term": "water soluble polymer",
+            "term_group": "refined",
             "target_terms": ["polymère soluble dans l'eau"],
             "decision": "keep_reference",
         },
         {
             "source_term": "not in source",
+            "term_group": "refined",
             "target_terms": ["absent"],
             "decision": "keep_reference",
         },
@@ -477,6 +484,7 @@ def test_compute_terminology_success_rate_skips_terms_absent_from_reference() ->
     terminology = [
         {
             "source_term": "external variant",
+            "term_group": "refined",
             "target_terms": ["variante externe"],
             "decision": "keep_external",
         }
@@ -497,11 +505,13 @@ def test_compute_terminology_success_rate_handles_preserve_and_drop_terms() -> N
     terminology = [
         {
             "source_term": "C18:0",
+            "term_group": "refined",
             "target_terms": [],
             "decision": "preserve",
         },
         {
             "source_term": "generic term",
+            "term_group": "refined",
             "target_terms": ["terme générique"],
             "decision": "drop",
         },
@@ -528,6 +538,7 @@ def test_compute_translation_metrics_can_select_terminology_success_rate() -> No
         terminology=[
             {
                 "source_term": "gastrointestinal tract",
+                "term_group": "refined",
                 "target_terms": ["tube digestif"],
                 "decision": "keep_reference",
             }
@@ -542,16 +553,19 @@ def test_compute_target_term_coverage_counts_reference_target_terms() -> None:
         {
             "source_term": "",
             "target_terms": ["acide gras"],
+            "term_group": "refined",
             "decision": "keep_reference",
         },
         {
             "source_term": "",
             "target_terms": ["polymère soluble dans l'eau"],
+            "term_group": "refined",
             "decision": "keep_reference",
         },
         {
             "source_term": "",
             "target_terms": ["terme absent"],
+            "term_group": "refined",
             "decision": "keep_reference",
         },
     ]
@@ -573,7 +587,7 @@ def test_variant_aware_target_term_coverage_accepts_external_candidate_variants(
                 "local_iate": ["EEC", "European Economic Community"],
                 "wikidata": ["European Common Market", "ECM"],
             },
-            "term_group": "verified",
+            "term_group": "refined",
             "decision": "keep_reference",
         }
     ]
@@ -590,11 +604,11 @@ def test_variant_aware_target_term_coverage_accepts_external_candidate_variants(
     ) == 100
 
 
-def test_target_term_coverage_defaults_to_verified_terms() -> None:
+def test_target_term_coverage_defaults_to_refined_terms() -> None:
     terminology = [
         {
             "target_terms": ["acide gras"],
-            "term_group": "verified",
+            "term_group": "refined",
             "decision": "keep_reference",
         },
         {
@@ -681,6 +695,7 @@ def test_compute_target_term_coverage_uses_reference_occurrence_counts() -> None
     terminology = [
         {
             "target_terms": ["acide gras"],
+            "term_group": "refined",
             "decision": "keep_reference",
         }
     ]
@@ -698,10 +713,12 @@ def test_compute_target_term_coverage_ignores_drop_terms_and_absent_reference_te
     terminology = [
         {
             "target_terms": ["terme générique"],
+            "term_group": "refined",
             "decision": "drop",
         },
         {
             "target_terms": ["absent de la référence"],
+            "term_group": "refined",
             "decision": "keep_reference",
         },
     ]
@@ -725,12 +742,36 @@ def test_compute_translation_metrics_can_select_target_term_coverage() -> None:
             {
                 "source_term": "",
                 "target_terms": ["tube digestif"],
+                "term_group": "refined",
                 "decision": "keep_reference",
             }
         ],
     )
 
     assert metrics == {"target_term_coverage": 100}
+
+
+@pytest.mark.parametrize("metric", [
+    "terminology_success_rate", "variant_aware_terminology_success_rate",
+    "target_term_coverage", "variant_aware_target_term_coverage",
+])
+@pytest.mark.parametrize("include_refined", [True, False])
+def test_all_terminology_metrics_default_to_final_group_only(
+    metric: str, include_refined: bool,
+) -> None:
+    groups = ["llm", "algorithmic", "verified"]
+    if include_refined:
+        groups.append("refined")
+    terminology = [
+        {"source_term": "term", "target_terms": [group], "term_group": group}
+        for group in groups
+    ]
+    terminology.append({"source_term": "term", "target_terms": ["legacy"]})
+    scores = compute_translation_metrics(
+        prediction="refined", reference="refined llm algorithmic verified legacy",
+        source="term", terminology=terminology, metric_names=[metric],
+    )
+    assert scores == ({metric: 100} if include_refined else {})
 
 
 def test_compute_translation_metrics_omits_terminology_score_without_terms() -> None:

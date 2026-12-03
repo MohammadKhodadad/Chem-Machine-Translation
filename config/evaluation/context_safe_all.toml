@@ -1,0 +1,70 @@
+name = "context_safe_all"
+metrics = [
+  "sequence_similarity",
+  "bleu",
+  "chrf",
+  "chrf2++",
+  "terminology_success_rate",
+  "variant_aware_terminology_success_rate",
+  "target_term_coverage",
+  "variant_aware_target_term_coverage",
+  "reference_assignment_comet",
+  "sentalign_comet",
+  "sentalign_bertscore",
+  "long_context_bertscore",
+  "long_context_term_bertscore_recall",
+]
+terminology_groups = ["refined"]
+
+[reference_assignment_comet]
+segmenter_backend = "stanza"
+embedding_model = "BAAI/bge-m3"
+embedding_pooling = "cls"
+embedding_device = "cpu"
+embedding_batch_size = 8
+embedding_max_tokens = 8192
+comet_model = "Unbabel/wmt22-comet-da"
+comet_batch_size = 8
+comet_gpus = 0
+max_comet_tokens = 510
+exclude_overlong_blocks = true
+
+[sentalign_comet]
+comet_model = "Unbabel/wmt22-comet-da"
+comet_batch_size = 8
+comet_gpus = 0
+segmenter_backend = "stanza"
+alignment_model = "BAAI/bge-m3"
+alignment_pooling = "cls"
+alignment_device = "cpu"
+alignment_batch_size = 8
+alignment_max_tokens = 8192
+max_concatenations = 8
+score_cutoff = 0.4
+max_comet_tokens = 510
+exclude_overlong_blocks = true
+
+[sentalign_bertscore]
+model_name = "xlm-roberta-large"
+num_layers = 17
+batch_size = 8
+device = "cpu"
+max_input_tokens = 512
+exclude_overlong_blocks = true
+null_score = 0.0
+
+[long_context_bertscore]
+model_name = "BAAI/bge-m3"
+num_layers = 24
+batch_size = 1
+device = "cpu"
+max_input_tokens = 8192
+exclude_overlong_blocks = true
+
+[long_context_term_bertscore]
+model_name = "BAAI/bge-m3"
+num_layers = 24
+batch_size = 1
+device = "cpu"
+max_input_tokens = 8192
+exclude_overlong_blocks = true

@@ -57,6 +57,13 @@ The guide also explains [SEGALE](docs/evaluation-metrics.md#segale), a separate 
 using source-to-candidate Vecalign with adaptive penalty selection. SEGALE was not run in our
 comparison and neither implemented variant is an exact reproduction of it.
 
+Start with the [four main metrics quickstart](docs/document-metrics-quickstart.md).
+There are three presets: [four metrics only](config/evaluation/document_metrics.toml),
+[all context-checked metrics plus the four](config/evaluation/context_safe_all.toml), or
+[cheap checks](config/evaluation/cheap.toml). All terminology metrics use only the final
+LLM-refined `refined` group, with no fallback to earlier groups.
+The same evaluation CLI accepts `--predictions <file.jsonl>` to rescore saved translations
+without generating them again; use `--overwrite-scores` to recompute an existing report.
 For focused usage, see the [BERTScore guide](docs/bertscore-document-metrics.md) and
 [SentAlign-COMET guide](docs/sentalign-comet-guide.md). The single
 [comparison config](config/evaluation/document_metrics.toml) selects the document and term
@@ -241,14 +248,9 @@ uv run --no-sync python scripts/evaluate_parallel_manifest.py `
   --translator one-shot `
   --provider openai `
   --model gpt-4.1-mini `
-  --metric sequence_similarity `
-  --metric bleu `
-  --metric chrf2++ `
-  --metric target_term_coverage `
-  --metric variant_aware_target_term_coverage `
-  --terminology-term-group verified `
+  --evaluation-config config/evaluation/cheap.toml `
   --max-manifest-terminology-terms 8 `
-  --output reports/google-patents-en-de-verified.jsonl
+  --output reports/google-patents-en-de.jsonl
 ```
 
 Terminology benchmark groups:
@@ -260,10 +262,9 @@ Terminology benchmark groups:
 - `llm`: target-only LLM candidates that appear in the target reference text.
 - `algorithmic`: deterministic extractor candidates.
 
-The current small Google subset is candidate/verified terminology, so the example above uses
-`verified`. Once a manifest has passed the final refiner stage, use `--terminology-term-group refined`
-for the primary terminology-sensitive score. Repeat `--terminology-term-group` to evaluate
-combinations, for example `refined` + `verified`.
+The current small Google subset contains candidate/verified terminology only. The example above
+therefore produces overlap scores but no terminology scores until the final refiner has been applied.
+All bundled presets and code defaults use `refined` only; they do not substitute `verified` terms.
 
 ## Current Translators
 

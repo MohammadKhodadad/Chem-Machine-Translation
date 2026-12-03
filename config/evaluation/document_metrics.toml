@@ -1,21 +1,16 @@
 name = "document_metric_comparison"
 metrics = [
-	"bertscore",
 	"sentalign_bertscore",
 	"long_context_bertscore",
-	"term_bertscore_recall",
 	"long_context_term_bertscore_recall",
-	"comet",
 	"sentalign_comet",
 ]
-bertscore_model = "xlm-roberta-large"
-bertscore_batch_size = 8
-bertscore_device = "cpu"
+terminology_groups = ["refined"]
+
+[sentalign_comet]
 comet_model = "Unbabel/wmt22-comet-da"
 comet_batch_size = 8
 comet_gpus = 0
-
-[sentalign_comet]
 segmenter_backend = "stanza"
 alignment_model = "BAAI/bge-m3"
 alignment_pooling = "cls"

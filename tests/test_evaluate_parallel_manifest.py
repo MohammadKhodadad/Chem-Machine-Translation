@@ -14,6 +14,67 @@ sys.modules["evaluate_parallel_manifest"] = evaluator
 SPEC.loader.exec_module(evaluator)
 
 
+@pytest.mark.parametrize("preset, count", [("document_metrics", 4), ("context_safe_all", 13)])
+def test_saved_predictions_route_to_shared_writer_without_translation(
+    monkeypatch, tmp_path, preset, count,
+):
+    predictions = tmp_path / "predictions.jsonl"
+    predictions.write_text(json.dumps({"source_id": "saved-1"}) + "\n", encoding="utf-8")
+    output = tmp_path / "scores.jsonl"
+    config = SCRIPT_PATH.parents[1] / "config/evaluation" / f"{preset}.toml"
+    calls = []
+
+    def writer(**kwargs):
+        calls.append(kwargs)
+        return kwargs["prediction_rows"]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Saved predictions must bypass translation and manifest model construction.")
+
+    monkeypatch.setattr(evaluator, "write_scores", writer)
+    monkeypatch.setattr(evaluator, "load_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(evaluator, "build_translator", unexpected)
+    monkeypatch.setattr(evaluator, "build_document_bertscore_scorers", unexpected)
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_parallel_manifest", "--predictions", str(predictions),
+        "--output", str(output), "--evaluation-config", str(config), "--overwrite-scores",
+    ])
+    evaluator.main()
+    assert len(calls) == 1
+    assert len(calls[0]["evaluation"].metrics) == count
+    assert calls[0]["prediction_rows"] == [{"source_id": "saved-1"}]
+    assert calls[0]["scores_path"] == output
+    assert calls[0]["overwrite"] is True
+
+
+def test_saved_predictions_cannot_overwrite_input(monkeypatch, tmp_path):
+    path = tmp_path / "predictions.jsonl"
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_parallel_manifest", "--predictions", str(path), "--output", str(path),
+    ])
+    with pytest.raises(ValueError, match="different files"):
+        evaluator.main()
+
+
+def test_saved_predictions_reject_translation_options(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_parallel_manifest", "--predictions", str(tmp_path / "predictions.jsonl"),
+        "--output", str(tmp_path / "scores.jsonl"), "--translator", "one-shot",
+    ])
+    with pytest.raises(ValueError, match="translation/manifest"):
+        evaluator.main()
+
+
+def test_predictions_input_is_mutually_exclusive_with_dataset(monkeypatch):
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_parallel_manifest", "--predictions", "predictions.jsonl",
+        "--dataset-dir", "dataset", "--output", "scores.jsonl",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        evaluator.parse_args()
+    assert exc.value.code == 2
+
+
 def test_resolve_translator_maps_openai_alias() -> None:
     assert evaluator.resolve_translator(None, "openai") == "one-shot"
     assert evaluator.resolve_translator("dry-run", None) == "dry-run"
@@ -142,7 +203,7 @@ def test_single_config_cli_writes_document_and_term_metric_details(monkeypatch, 
     manifest.write_text(json.dumps({
         "source_id": "example", "source_row_id": "1", "target_row_id": "1",
         "source_language": "en", "target_language": "de",
-        "terminology": [{"target_terms": ["example"], "term_group": "verified"}],
+        "terminology": [{"target_terms": ["example"], "term_group": "refined"}],
     }) + "\n", encoding="utf-8")
     for side in ("source", "target"):
         (tmp_path / f"{side}.csv").write_text("id,context\n1,example\n", encoding="utf-8")

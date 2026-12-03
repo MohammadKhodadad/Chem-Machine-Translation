@@ -24,7 +24,7 @@ class AlignedCometConfig:
     null_score: float = 0.0
     max_comet_tokens: int = 510
     max_sentences: int = 1000
-    exclude_overlong_blocks: bool = False
+    exclude_overlong_blocks: bool = True
 
     def __post_init__(self) -> None:
         _validate_segmenter(self.segmenter_backend, self.segmenter_models)
@@ -452,7 +452,7 @@ class SentAlignCometConfig:
     null_score: float = 0.0
     max_comet_tokens: int = 510
     max_sentences: int = 1000
-    exclude_overlong_blocks: bool = False
+    exclude_overlong_blocks: bool = True
 
     def __post_init__(self):
         _validate_segmenter(self.segmenter_backend, self.segmenter_models)
