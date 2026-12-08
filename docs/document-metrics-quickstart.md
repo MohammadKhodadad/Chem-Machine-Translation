@@ -1,23 +1,28 @@
-# Four Main Evaluation Metrics
+# Five Main Evaluation Metrics
 
 The [main preset](../config/evaluation/document_metrics.toml) selects exactly these
-four metrics. Other metrics remain available but are not selected by this preset.
+five metrics. Other metrics remain available but are not selected by this preset.
+
+For measured term-edit evidence on actual saved candidates, see the
+[five-metric multilingual comparison](multilingual-four-metric-performance.md),
+including all scores, average boosts, coverage audits and limitations.
 
 ## Choose A Preset
 
 | Run | Configuration |
 | --- | --- |
-| Only the four main metrics | [document_metrics.toml](../config/evaluation/document_metrics.toml) |
-| All context-checked metrics plus the four | [context_safe_all.toml](../config/evaluation/context_safe_all.toml) |
-| Lightweight overlap and terminology checks, no model scoring | [cheap.toml](../config/evaluation/cheap.toml) |
+| Only the five main metrics | [document_metrics.toml](../config/evaluation/document_metrics.toml) |
+| All context-checked metrics plus the five | [context_safe_all.toml](../config/evaluation/context_safe_all.toml) |
+| Overlap and terminology checks plus the five | [cheap.toml](../config/evaluation/cheap.toml) |
 
 These are the only three bundled evaluation presets.
 
-The broad preset selects 13 metrics: the four below, `reference_assignment_comet`,
+The broad preset selects 14 metrics: the five below, `reference_assignment_comet`,
 `sequence_similarity`, `bleu`, `chrf`, `chrf2++`, `terminology_success_rate`,
 `variant_aware_terminology_success_rate`, `target_term_coverage`, and
-`variant_aware_target_term_coverage`. Both presets use identical settings for the
-four main metrics. All three presets select only `refined`, the final LLM-refiner
+`variant_aware_target_term_coverage`. All three presets use identical settings for the
+five main metrics. The legacy `cheap` preset now selects 12 metrics and requires
+neural models; it is no longer a model-free smoke check. All three presets select only `refined`, the final LLM-refiner
 output. Raw `llm` candidates and the earlier `verified` group are not scored.
 
 It excludes ordinary whole-record `bertscore`, `term_bertscore_recall`, `comet`,
@@ -27,12 +32,13 @@ also opt-in, not in this preset; it has no explicit input-budget check.
 `aligned_comet` is omitted because it aliases `reference_assignment_comet`.
 These are selection decisions, not a claim that the excluded metrics are always bad.
 
-## The Four Metrics
+## The Five Metrics
 
 | Metric | What it scores | Model and input budget |
 | --- | --- | --- |
 | `sentalign_comet` | SentAlign aligns reference/source and reference/candidate, then reference-span closure forms consistent source/reference/candidate triplets. Complete triplets receive COMET scores; gap blocks receive zero. | BGE-M3/CLS alignment; `Unbabel/wmt22-comet-da` scoring; configured 510 tokens per scoring input. |
 | `sentalign_bertscore` | SentAlign pairs reference/candidate spans, then averages pair F1 with zero-valued gap blocks. No source required. | BGE-M3/CLS alignment; **XLM-R-large**, layer 17, scoring; 512 tokens per scoring input. |
+| `sentalign_bge_m3_bertscore` | Same SentAlign pairing and retained equal-block F1 protocol, with BGE-M3 token scoring. No source required. | BGE-M3/CLS alignment; **BGE-M3**, layer 24, scoring; 8192 tokens per scoring input. |
 | `long_context_bertscore` | Whole reference/candidate token matching; reports F1, precision and recall. No sentence alignment or source required. | **BGE-M3**, layer 24; 8192 tokens per input. |
 | `long_context_term_bertscore_recall` | Token recall from selected reference-present terms against the full candidate. No sentence alignment or source required. | **BGE-M3**, layer 24; 8192 tokens per input. |
 
@@ -40,6 +46,13 @@ Budgets include special tokens and cannot exceed actual model capacity. All scor
 are higher-is-better, not percentages of correct translation. BGE-M3 BERTScore
 variants and document aggregation are custom protocols, not validated improvements
 or interchangeable numerical scales. Term recall is not exact term accuracy.
+
+The new BGE-M3 aligned variant retains blocks between 513 and 8192 tokens instead
+of excluding them at XLM-R-large's 512-token limit. Either side exceeding 8192 is
+still excluded with coverage audits. Budgets apply to complete aligned blocks,
+which may contain merged sentences, not to individual sentences or word counts.
+The existing XLM-R-large metric remains unchanged. Longer scoring context does not
+remove SentAlign errors or its separate alignment-embedding budget.
 
 ## Prepare Once
 
@@ -67,15 +80,15 @@ terminology score, not a zero; term recall requires reference-present refined te
 Run from the repository root. Replace `predictions.jsonl` with your saved file.
 These commands score existing translations and make no translation-provider calls.
 
-Only the four main metrics:
+Only the five main metrics:
 
 ```powershell
 uv run --no-sync python scripts/evaluate_parallel_manifest.py `
-    --predictions predictions.jsonl --output runs/four_metrics/scores.jsonl `
+    --predictions predictions.jsonl --output runs/five_metrics/scores.jsonl `
     --evaluation-config config/evaluation/document_metrics.toml --overwrite-scores
 ```
 
-All 13 context-checked metrics, including the four:
+All 14 context-checked metrics, including the five:
 
 ```powershell
 uv run --no-sync python scripts/evaluate_parallel_manifest.py `
@@ -83,8 +96,10 @@ uv run --no-sync python scripts/evaluate_parallel_manifest.py `
     --evaluation-config config/evaluation/context_safe_all.toml --overwrite-scores
 ```
 
-For lightweight checks, use the same command with `--evaluation-config
-config/evaluation/cheap.toml` and a separate output path.
+For lexical checks alongside all five, use the same command with
+`--evaluation-config config/evaluation/cheap.toml` and a separate output path.
+For a truly model-free smoke check, explicitly select lexical metrics with
+`--metric sequence_similarity --metric bleu --metric chrf2++` instead.
 
 `--overwrite-scores` recomputes an existing output. Omit it to reuse existing scores;
 the CLI reports when it reuses a file. Always use separate input and output paths.
@@ -117,7 +132,7 @@ tokenization was checked locally for all eight with original text preserved.
 Coverage does not establish equal quality across languages, domains, or directions,
 especially for custom BGE-M3 scoring. The encoders are not language detectors.
 
-Both presets exclude overlong scoring blocks without truncating them. Inspect
+All three presets exclude overlong scoring blocks without truncating them. Inspect
 `metric_details`, exclusions, applicable-row counts and scored coverage; mapped
 content is not necessarily scored content. SentAlign-COMET accounts for every
 sentence, but does not invent complete triplets for unmatched material.

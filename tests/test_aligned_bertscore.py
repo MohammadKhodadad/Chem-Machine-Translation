@@ -7,6 +7,7 @@ from chem_machine_translation.evaluation.aligned_bertscore import (
     LongContextBertScoreConfig,
     LongContextBertScoreScorer,
     SentAlignBertScoreScorer,
+    SentAlignBgeM3BertScoreConfig,
     TokenCheckedBertScoreScorer,
 )
 from chem_machine_translation.evaluation.metrics import (
@@ -126,7 +127,7 @@ def test_bertscore_config_rejects_invalid_values(options):
 
 
 def test_registry_and_pipeline_accept_both_metrics_in_one_config(tmp_path):
-    names = ("sentalign_bertscore", "long_context_bertscore")
+    names = ("sentalign_bertscore", "long_context_bertscore", "sentalign_bge_m3_bertscore")
     assert parse_metric_names(names) == names
     assert not set(names).intersection(DEFAULT_METRIC_NAMES)
     evaluation = evaluation_config_from_mapping({
@@ -136,6 +137,8 @@ def test_registry_and_pipeline_accept_both_metrics_in_one_config(tmp_path):
         "sentalign_comet": {"segmenter_backend": "stanza", "max_concatenations": 8},
     }, base_dir=tmp_path)
     assert evaluation.sentalign_bertscore.max_input_tokens == 400
+    assert evaluation.sentalign_bge_m3_bertscore.max_input_tokens == 8192
+    assert evaluation.sentalign_bge_m3_bertscore.model_name == "BAAI/bge-m3"
     assert evaluation.long_context_bertscore.num_layers == 20
     assert evaluation.sentalign_comet.max_concatenations == 8
     scorers = {name + "_scorer": LongContextBertScoreScorer(bertscore_scorer=Scorer())
@@ -153,6 +156,25 @@ def test_registry_and_pipeline_accept_both_metrics_in_one_config(tmp_path):
     )
     assert not row["evaluation_error"]
     assert all(row["metrics"][name] == 0.8 for name in names)
+
+
+@pytest.mark.parametrize("token_count", [512, 513, 8192, 8193])
+def test_sentalign_bge_m3_keeps_long_blocks_until_8192_tokens(token_count):
+    class PairAligner:
+        def align(self, left, right):
+            return SimpleNamespace(links=[SimpleNamespace(src=(0,), trg=(0,))])
+
+    text = " ".join(["token"] * (token_count - 2))
+    results = []
+    for config in (BertScoreConfig(), SentAlignBgeM3BertScoreConfig()):
+        backend = Scorer()
+        backend.token_limit = lambda config=config: config.max_input_tokens
+        results.append(SentAlignBertScoreScorer(
+            config, segmenter=Segmenter(), aligner=PairAligner(), bertscore_scorer=backend,
+        ).score_document(text, text, target_language="de"))
+    assert results[0].coverage["excluded_blocks"] == int(token_count > 512)
+    assert results[1].coverage["excluded_blocks"] == int(token_count > 8192)
+    assert results[1].score == (None if token_count > 8192 else 0.8)
 
 
 def test_real_bertscore_backend_with_tiny_encoder_without_downloads(monkeypatch):
@@ -207,6 +229,26 @@ def test_real_bertscore_backend_with_tiny_encoder_without_downloads(monkeypatch)
     assert term_details["config"]["effective_token_limit"] == 1024
     assert term_details["config"]["primary_statistic"] == "recall"
 
+    class PairAligner:
+        def align(self, left, right):
+            return SimpleNamespace(links=[SimpleNamespace(src=(0,), trg=(0,))])
+
+    aligned_bge = SentAlignBertScoreScorer(
+        SentAlignBgeM3BertScoreConfig(model_name="tiny-local-test", num_layers=2, device="cpu"),
+        segmenter=Segmenter(), aligner=PairAligner(), bertscore_scorer=scorer.bertscore,
+    )
+    aligned_details = {}
+    aligned_scores = compute_translation_metrics(
+        long_text, long_text, target_language="de", metric_names=["sentalign_bge_m3_bertscore"],
+        sentalign_bge_m3_bertscore_scorer=aligned_bge, metric_details=aligned_details,
+    )
+    assert aligned_scores["sentalign_bge_m3_bertscore"] == pytest.approx(1, abs=1e-6)
+    assert aligned_scores["sentalign_bge_m3_bertscore_excluded_blocks"] == 0
+    result = aligned_details["sentalign_bge_m3_bertscore"]
+    assert result["blocks"][0]["token_counts"]["prediction"] == 522
+    assert result["config"]["effective_token_limit"] == 1024
+    assert result["config"]["max_input_tokens"] == 8192
+
 
 def test_nonfinite_backend_scores_are_rejected():
     backend = Scorer()
@@ -241,9 +283,12 @@ def test_combined_preset_loads_all_document_metrics():
     assert set(evaluation.metrics) == {
         "sentalign_bertscore", "long_context_bertscore", "sentalign_comet",
         "long_context_term_bertscore_recall",
+        "sentalign_bge_m3_bertscore",
     }
     scorers = build_document_bertscore_scorers(evaluation)
     assert scorers["sentalign_bertscore_scorer"].config.num_layers == 17
+    assert scorers["sentalign_bge_m3_bertscore_scorer"].config.num_layers == 24
+    assert scorers["sentalign_bge_m3_bertscore_scorer"].config.max_input_tokens == 8192
     assert scorers["long_context_bertscore_scorer"].config.num_layers == 24
     assert not hasattr(scorers["sentalign_bertscore_scorer"].alignment, "comet")
     assert scorers["long_context_bertscore_scorer"].bertscore._backend is None
@@ -262,9 +307,12 @@ def test_only_three_bundled_presets_use_final_terminology_group():
         config = evaluation_config_from_mapping(load_mapping_from_file(path), base_dir=path.parent)
         assert config.terminology_groups == ("refined",)
         assert config.terminology_metric_sets == ()
+        assert "sentalign_bge_m3_bertscore" in config.metrics
+        assert config.sentalign_bge_m3_bertscore.max_input_tokens == 8192
+        assert config.sentalign_bge_m3_bertscore.exclude_overlong_blocks
 
 
-def test_context_safe_preset_contains_four_metrics_and_checked_legacy_metrics():
+def test_context_safe_preset_contains_five_metrics_and_checked_legacy_metrics():
     from pathlib import Path
 
     from chem_machine_translation.experiment.config import load_mapping_from_file
@@ -287,7 +335,7 @@ def test_context_safe_preset_contains_four_metrics_and_checked_legacy_metrics():
     assert parse_metric_names(broad.metrics) == broad.metrics
     assert broad.terminology_groups == main.terminology_groups
     for field in ("sentalign_comet", "sentalign_bertscore", "long_context_bertscore",
-                  "long_context_term_bertscore"):
+                  "long_context_term_bertscore", "sentalign_bge_m3_bertscore"):
         assert getattr(broad, field) == getattr(main, field)
         assert getattr(broad, field).exclude_overlong_blocks
     assert broad.aligned_comet.exclude_overlong_blocks
@@ -299,10 +347,24 @@ def test_context_safe_preset_loads_through_experiment_reference():
 
     path = Path(__file__).resolve().parents[1] / "config/evaluation/context_safe_all.toml"
     config = evaluation_config_from_mapping({"config": str(path)}, base_dir=path.parent)
-    assert len(config.metrics) == 13
+    assert len(config.metrics) == 14
     assert config.sentalign_comet.max_concatenations == 8
     assert config.long_context_bertscore.exclude_overlong_blocks
     assert config.long_context_term_bertscore.exclude_overlong_blocks
+
+
+def test_all_bundled_experiments_include_five_document_metrics():
+    from pathlib import Path
+
+    from chem_machine_translation.experiment.config import load_experiment_config
+
+    required = {"sentalign_bertscore", "sentalign_bge_m3_bertscore", "sentalign_comet",
+                "long_context_bertscore", "long_context_term_bertscore_recall"}
+    for path in (Path(__file__).resolve().parents[1] / "config/experiments").glob("*.toml"):
+        evaluation = load_experiment_config(path).evaluation
+        assert required.issubset(evaluation.metrics), path
+        assert evaluation.sentalign_bge_m3_bertscore.max_input_tokens == 8192
+        assert evaluation.sentalign_comet.segmenter_backend == "stanza"
 
 
 def test_aligned_exclusion_keeps_other_pairs_and_reports_removed_characters():

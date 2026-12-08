@@ -4,6 +4,7 @@ from chem_machine_translation.evaluation.aligned_bertscore import (
     LongContextBertScoreConfig,
     LongContextBertScoreScorer,
     SentAlignBertScoreScorer,
+    SentAlignBgeM3BertScoreConfig,
     TokenCheckedBertScoreScorer,
 )
 from chem_machine_translation.evaluation.aligned_comet import (
@@ -55,6 +56,7 @@ __all__ = [
     "LongContextBertScoreConfig",
     "LongContextBertScoreScorer",
     "SentAlignBertScoreScorer",
+    "SentAlignBgeM3BertScoreConfig",
     "TokenCheckedBertScoreScorer",
     "AlignedCometConfig",
     "AlignedCometResult",

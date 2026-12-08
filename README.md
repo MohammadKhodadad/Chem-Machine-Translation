@@ -57,10 +57,11 @@ The guide also explains [SEGALE](docs/evaluation-metrics.md#segale), a separate 
 using source-to-candidate Vecalign with adaptive penalty selection. SEGALE was not run in our
 comparison and neither implemented variant is an exact reproduction of it.
 
-Start with the [four main metrics quickstart](docs/document-metrics-quickstart.md).
-There are three presets: [four metrics only](config/evaluation/document_metrics.toml),
-[all context-checked metrics plus the four](config/evaluation/context_safe_all.toml), or
-[cheap checks](config/evaluation/cheap.toml). All terminology metrics use only the final
+Start with the [five main metrics quickstart](docs/document-metrics-quickstart.md).
+There are three presets: [five metrics only](config/evaluation/document_metrics.toml),
+[all context-checked metrics plus the five](config/evaluation/context_safe_all.toml), or
+[lexical checks plus the five](config/evaluation/cheap.toml). The last preset keeps its
+legacy `cheap` filename but now includes neural model scoring. All terminology metrics use only the final
 LLM-refined `refined` group, with no fallback to earlier groups.
 The same evaluation CLI accepts `--predictions <file.jsonl>` to rescore saved translations
 without generating them again; use `--overwrite-scores` to recompute an existing report.

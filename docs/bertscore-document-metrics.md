@@ -11,12 +11,16 @@ They measure agreement with the reference, not fidelity to an unavailable source
 | Metric | Passage alignment | Scoring encoder | Default token budget per text |
 | --- | --- | --- | --- |
 | `sentalign_bertscore` | SentAlign T-to-C, contiguous many-to-many with gaps | `xlm-roberta-large`, standard layer selection (17) | 512 |
+| `sentalign_bge_m3_bertscore` | Same SentAlign T-to-C pairing and gaps | `BAAI/bge-m3`, layer 24 | 8192 |
 | `long_context_bertscore` | None; compare complete T and C | `BAAI/bge-m3`, layer 24 | 8192 |
 | `long_context_term_bertscore_recall` | None; reference terms against complete C | `BAAI/bge-m3`, layer 24 | 8192 |
 
-SentAlign still uses BGE-M3/CLS for passage alignment. That is separate from the
-XLM-R token embeddings used to score each paired passage. The long-context variant
-uses BGE-M3's contextual token embeddings through the BERTScore library, not its
+SentAlign uses BGE-M3/CLS for passage alignment in both aligned variants. That is
+separate from the XLM-R or BGE-M3 token embeddings used to score each paired passage.
+The new `sentalign_bge_m3_bertscore` is a separate metric/configuration, not a
+replacement for `sentalign_bertscore`. Blocks above 512 but at most 8192 tokens per
+side remain scorable in the new variant. The BGE-M3 variants use contextual token
+embeddings through the BERTScore library, not its
 pooled dense vector, sparse scores or ColBERT head. It is an experimental custom
 encoder variant, not a validated improvement or a score calibrated against standard
 BERTScore. Its scores should not be compared numerically as an interchangeable scale.
@@ -29,7 +33,7 @@ sentence-alignment error risk.
 
 ## Scoring And Coverage
 
-The aligned variant segments only T and C using their shared target language,
+Both aligned variants segment only T and C using their shared target language,
 then performs one SentAlign pass. Each matched pair becomes one scoring block.
 Unmatched reference spans are `omission` blocks; unmatched candidate spans are
 `addition` blocks. Those names describe alignment outcomes, not proven translator
@@ -52,8 +56,9 @@ budget, tokenizer limit and encoder position capacity. XLM-R's normal 512-token
 limit leaves 510 content tokens. Raising only `max_input_tokens` does not extend an
 encoder's actual capacity.
 
-By default, an overlong matched block raises an error. With
-`exclude_overlong_blocks = true`, it is retained in details but excluded from the
+Both SentAlign variants exclude overlong matched blocks by default; the bare
+whole-document scorer raises instead. All bundled presets explicitly enable
+`exclude_overlong_blocks = true`: an overlong block remains in details but is excluded from the
 score denominator. If exclusions leave no scored matched blocks, the document is
 unscored (`score = null`), not assigned a misleading zero. All-gap documents without
 exclusions still receive the configured gap score.
@@ -113,7 +118,10 @@ for the combined comparison, or select only the new metrics:
 
 ```toml
 name = "reference_candidate_metrics"
-metrics = ["sentalign_bertscore", "long_context_bertscore", "long_context_term_bertscore_recall"]
+metrics = [
+    "sentalign_bertscore", "sentalign_bge_m3_bertscore",
+    "long_context_bertscore", "long_context_term_bertscore_recall",
+]
 
 [sentalign_comet]
 segmenter_backend = "stanza"
@@ -133,6 +141,13 @@ max_input_tokens = 8192
 batch_size = 1
 exclude_overlong_blocks = true
 
+[sentalign_bge_m3_bertscore]
+model_name = "BAAI/bge-m3"
+num_layers = 24
+max_input_tokens = 8192
+batch_size = 1
+exclude_overlong_blocks = true
+
 [long_context_term_bertscore]
 model_name = "BAAI/bge-m3"
 num_layers = 24
@@ -141,8 +156,10 @@ batch_size = 1
 exclude_overlong_blocks = true
 ```
 
-The shared `[sentalign_comet]` table supplies alignment settings only to
-`sentalign_bertscore`; its COMET scoring options have no effect on BERTScore.
+The shared `[sentalign_comet]` table supplies alignment settings to both
+`sentalign_bertscore` and `sentalign_bge_m3_bertscore`; its COMET scoring options have
+no effect on BERTScore. The new scorer's settings are isolated in
+`[sentalign_bge_m3_bertscore]`, including its 8192-token limit.
 The default sentence segmenter remains the language-neutral spaCy sentencizer.
 The opt-in Stanza backend needs explicitly installed target-language resources and
 never silently downloads or falls back. SentAlign needs the project's `sentalign`
@@ -154,7 +171,8 @@ Pass the same evaluation file to the manifest CLI with `--evaluation-config`, or
 reference it from an experiment's `[evaluation] config` field. See
 [the evaluation guide](evaluation-metrics.md#one-evaluation-configuration) for the
 CLI command, override precedence and dry-run warning. Existing metric selections
-and defaults are unchanged; all three checked metrics are opt-in.
+and bare API defaults are unchanged; all four checked BERTScore variants are opt-in
+there, while every bundled evaluation preset selects them explicitly.
 
 ## Python Usage
 
@@ -176,14 +194,18 @@ config = evaluation_config_from_mapping(load_mapping_from_file(path), base_dir=p
 aligned = SentAlignBertScoreScorer(
     config.sentalign_bertscore, alignment_config=config.sentalign_comet,
 )
+aligned_bge = SentAlignBertScoreScorer(
+    config.sentalign_bge_m3_bertscore, alignment_config=config.sentalign_comet,
+)
 whole = LongContextBertScoreScorer(config.long_context_bertscore)
 details = {}
 scores = compute_translation_metrics(
     prediction="Das Ventil ist geschlossen.",
     reference="Das Ventil ist geschlossen.",
     target_language="de",
-    metric_names=("sentalign_bertscore", "long_context_bertscore"),
+    metric_names=("sentalign_bertscore", "sentalign_bge_m3_bertscore", "long_context_bertscore"),
     sentalign_bertscore_scorer=aligned,
+    sentalign_bge_m3_bertscore_scorer=aligned_bge,
     long_context_bertscore_scorer=whole,
     metric_details=details,
 )

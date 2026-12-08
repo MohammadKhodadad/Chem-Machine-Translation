@@ -14,7 +14,9 @@ sys.modules["evaluate_parallel_manifest"] = evaluator
 SPEC.loader.exec_module(evaluator)
 
 
-@pytest.mark.parametrize("preset, count", [("document_metrics", 4), ("context_safe_all", 13)])
+@pytest.mark.parametrize("preset, count", [
+    ("document_metrics", 5), ("context_safe_all", 14), ("cheap", 12),
+])
 def test_saved_predictions_route_to_shared_writer_without_translation(
     monkeypatch, tmp_path, preset, count,
 ):

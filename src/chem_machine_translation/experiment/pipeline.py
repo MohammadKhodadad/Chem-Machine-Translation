@@ -294,6 +294,10 @@ def build_document_bertscore_scorers(evaluation: EvaluationRunConfig) -> dict[st
         scorers["sentalign_bertscore_scorer"] = SentAlignBertScoreScorer(
             evaluation.sentalign_bertscore, alignment_config=evaluation.sentalign_comet,
         )
+    if "sentalign_bge_m3_bertscore" in evaluation.metrics:
+        scorers["sentalign_bge_m3_bertscore_scorer"] = SentAlignBertScoreScorer(
+            evaluation.sentalign_bge_m3_bertscore, alignment_config=evaluation.sentalign_comet,
+        )
     if "long_context_bertscore" in evaluation.metrics:
         scorers["long_context_bertscore_scorer"] = LongContextBertScoreScorer(
             evaluation.long_context_bertscore,
@@ -423,6 +427,7 @@ def score_prediction_row(
     sentalign_bertscore_scorer: Any | None = None,
     long_context_bertscore_scorer: Any | None = None,
     long_context_term_bertscore_scorer: Any | None = None,
+    sentalign_bge_m3_bertscore_scorer: Any | None = None,
 ) -> dict[str, Any]:
     if prediction_row.get("error"):
         return {**prediction_row, "metrics": {}, "evaluation_error": "prediction_error"}
@@ -453,6 +458,7 @@ def score_prediction_row(
             aligned_comet_scorer=aligned_comet_scorer,
             sentalign_comet_scorer=sentalign_comet_scorer,
             sentalign_bertscore_scorer=sentalign_bertscore_scorer,
+            sentalign_bge_m3_bertscore_scorer=sentalign_bge_m3_bertscore_scorer,
             long_context_bertscore_scorer=long_context_bertscore_scorer,
             long_context_term_bertscore_scorer=long_context_term_bertscore_scorer,
             source_language=str(prediction_row.get("source_language") or "xx"),

@@ -20,6 +20,7 @@ GENERAL_METRIC_NAMES = (
     "chrf2++",
     "bertscore",
     "sentalign_bertscore",
+    "sentalign_bge_m3_bertscore",
     "long_context_bertscore",
     "long_context_term_bertscore_recall",
     "bleurt",
@@ -42,6 +43,7 @@ DEFAULT_METRIC_NAMES = tuple(
     if metric not in {
         "bleurt", "aligned_comet", "reference_assignment_comet", "sentalign_comet",
         "sentalign_bertscore", "long_context_bertscore", "long_context_term_bertscore_recall",
+        "sentalign_bge_m3_bertscore",
     }
 )
 TERMINOLOGY_TERM_GROUPS = ("llm", "algorithmic", "verified", "refined")
@@ -411,6 +413,7 @@ def compute_translation_metrics(
     sentalign_bertscore_scorer: Any | None = None,
     long_context_bertscore_scorer: Any | None = None,
     long_context_term_bertscore_scorer: Any | None = None,
+    sentalign_bge_m3_bertscore_scorer: Any | None = None,
 ) -> dict[str, float]:
     selected_metrics = parse_metric_names(metric_names)
     metrics: dict[str, float] = {}
@@ -444,12 +447,14 @@ def compute_translation_metrics(
 
     for metric_name in (
         "sentalign_bertscore", "long_context_bertscore", "long_context_term_bertscore_recall",
+        "sentalign_bge_m3_bertscore",
     ):
         if metric_name not in selected_metrics:
             continue
         from chem_machine_translation.evaluation.aligned_bertscore import (
             LongContextBertScoreScorer,
             SentAlignBertScoreScorer,
+            SentAlignBgeM3BertScoreConfig,
         )
 
         is_term_metric = metric_name == "long_context_term_bertscore_recall"
@@ -465,6 +470,10 @@ def compute_translation_metrics(
             scorer = long_context_term_bertscore_scorer or LongContextBertScoreScorer()
         elif metric_name == "sentalign_bertscore":
             scorer = sentalign_bertscore_scorer or SentAlignBertScoreScorer()
+        elif metric_name == "sentalign_bge_m3_bertscore":
+            scorer = sentalign_bge_m3_bertscore_scorer or SentAlignBertScoreScorer(
+                SentAlignBgeM3BertScoreConfig(),
+            )
         else:
             scorer = long_context_bertscore_scorer or LongContextBertScoreScorer()
         result = scorer.score_document(

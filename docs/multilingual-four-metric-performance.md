@@ -1,4 +1,184 @@
-# Four Metrics: Multilingual Term-Edit Performance
+# Five Metrics: Multilingual Term-Edit Performance
+
+## Five-Metric Update
+
+**The fifth metric has now been run on all 30 frozen conditions.**
+`sentalign_bge_m3_bertscore` scores the exact saved SentAlign blocks from the
+XLM-R-large experiment with BGE-M3, layer 24, an 8192-token scoring limit,
+batch size 1, IDF off and baseline rescaling off. It uses the production
+checked block scorer and retained equal-block mean F1, including zero gaps.
+This append-only run does not regenerate translations, realign sentences,
+rerun the other four metrics or change their saved results.
+
+The original 120 scores plus 30 new scores give **150 scalar evaluations**.
+All 30 new scores are finite. There are no over-budget exclusions, and all
+30 aggregates reconstruct from their retained block scores within 1e-8.
+All seven protected original result/manifest artifacts retain their exact
+SHA-256 hashes. The original four-metric analysis is preserved below.
+
+### Overall Comparison
+
+Each case contributes two basic checks, using the original 0.000001 tolerance.
+"Intact best" requires both checks to pass. The final column is a stricter
+diagnostic ordering, not a human-labelled severity judgement.
+
+| Metric | Kept > removed | Kept > wrong | Basic checks passed | Intact best | Kept > removed > wrong |
+| --- | --- | --- | --- | --- | --- |
+| Whole-document BGE-M3 F1 | 9/10 | 10/10 | **19/20 (95%)** | 9/10 | 8/10 |
+| All refined terms: BGE-M3 recall | 8/10 | 10/10 | 18/20 (90%) | 8/10 | 8/10 |
+| SentAlign + XLM-R-large BERTScore F1 | 9/10 | 9/10 | 18/20 (90%) | 9/10 | 4/10 |
+| SentAlign + COMET | 9/10 | 9/10 | 18/20 (90%) | 9/10 | 5/10 |
+| **SentAlign + BGE-M3 BERTScore F1 (new)** | **9/10** | **9/10** | **18/20 (90%)** | **9/10** | **7/10** |
+
+### Average Scores And Boosts
+
+These are equal-weight means over the same ten cases, with no failures
+discarded. Positive boosts favour the intact candidate. Relative boosts are
+computed per case as `100 * (kept - edited) / edited`, then averaged; they are
+not the percentage difference between the overall means. Scores and boosts
+are descriptive and are not calibrated for comparison across metrics.
+
+| Metric | Average kept | Average removed | Average wrong |
+| --- | --- | --- | --- |
+| Whole-document BGE-M3 F1 | 0.965677 | 0.961405 | 0.952697 |
+| All refined terms: BGE-M3 recall | 0.792597 | 0.780351 | 0.773478 |
+| SentAlign + XLM-R-large BERTScore F1 | 0.838472 | 0.831470 | 0.840885 |
+| SentAlign + COMET | 0.668605 | 0.646672 | 0.643326 |
+| **SentAlign + BGE-M3 BERTScore F1 (new)** | **0.831986** | **0.821921** | **0.824647** |
+
+| Metric | Mean kept - removed | Mean relative boost | Mean kept - wrong | Mean relative boost |
+| --- | --- | --- | --- | --- |
+| Whole-document BGE-M3 F1 | 0.004272 | 0.4467% | 0.012980 | 1.3686% |
+| All refined terms: BGE-M3 recall | 0.012247 | 1.6422% | 0.019119 | 2.5379% |
+| SentAlign + XLM-R-large BERTScore F1 | 0.007002 | 0.8271% | -0.002413 | -0.3355% |
+| SentAlign + COMET | 0.021933 | 3.0380% | 0.025279 | 3.7162% |
+| **SentAlign + BGE-M3 BERTScore F1 (new)** | **0.010065** | **1.1379%** | **0.007339** | **0.7785%** |
+
+| Metric | Median kept - removed | Median kept - wrong |
+| --- | --- | --- |
+| Whole-document BGE-M3 F1 | 0.003153 | 0.012337 |
+| All refined terms: BGE-M3 recall | 0.010978 | 0.020088 |
+| SentAlign + XLM-R-large BERTScore F1 | 0.003841 | 0.003078 |
+| SentAlign + COMET | 0.019718 | 0.021381 |
+| **SentAlign + BGE-M3 BERTScore F1 (new)** | **0.006992** | **0.008220** |
+
+### All Fifth-Metric Scores
+
+The existing case/term definitions and all four original score tables remain
+below. This table adds the fifth score for each of those same conditions.
+
+| Case | Direction | Kept | Removed | Wrong | Kept - removed | Kept - wrong |
+| --- | --- | --- | --- | --- | --- | --- |
+| 01 | pt-de | 0.920866 | 0.912393 | 0.908228 | 0.008473 | 0.012637 |
+| 02 | es-en | 0.757578 | 0.756183 | 0.755050 | 0.001395 | 0.002528 |
+| 03 | de-es | 0.895020 | 0.889509 | 0.887788 | 0.005512 | 0.007232 |
+| 04 | pt-fr | 0.635712 | 0.635387 | 0.633234 | 0.000324 | 0.002478 |
+| 05 | de-pt | 0.930703 | 0.930348 | 0.929106 | 0.000356 | 0.001597 |
+| 06 | pt-de | 0.871623 | 0.862228 | 0.852032 | 0.009395 | 0.019592 |
+| 07 | pt-en | 0.980765 | 0.886968 | 0.952665 | 0.093796 | 0.028099 |
+| 08 | de-es | 0.734083 | 0.793012 | 0.783180 | -0.058929 | -0.049097 |
+| 09 | en-fr | 0.970046 | 0.947632 | 0.930930 | 0.022414 | 0.039115 |
+| 10 | de-pt | 0.623464 | 0.605553 | 0.614256 | 0.017911 | 0.009208 |
+
+### Fifth Metric By Target Language
+
+| Target | Kept > removed | Kept > wrong | Intact best | Kept > removed > wrong |
+| --- | --- | --- | --- | --- |
+| German | 2/2 | 2/2 | 2/2 | 2/2 |
+| English | 2/2 | 2/2 | 2/2 | 1/2 |
+| Spanish | 1/2 | 1/2 | 1/2 | 1/2 |
+| French | 2/2 | 2/2 | 2/2 | 2/2 |
+| Portuguese | 2/2 | 2/2 | 2/2 | 1/2 |
+
+### Interpretation
+
+- **Whole-document BGE-M3 remains the narrow basic-check leader:** 19/20 versus
+	18/20 for every other metric. Ten cases are insufficient to establish
+	statistical superiority or general translation-quality accuracy.
+- **Aligned BGE-M3 improves the stricter ordering count over aligned XLM-R:**
+	7/10 versus 4/10, while both achieve 18/20 basic checks and intact-best in
+	9/10 cases. Its mean intact-versus-wrong difference is positive (0.007339),
+	whereas XLM-R's is negative (-0.002413). The raw differences are not a
+	calibrated measure of one encoder's superiority.
+- **The Spanish alignment failure remains.** In case 08, intact reference
+	sentence 1 is an omission scored zero. The edited versions instead have
+	a matched block scoring 0.896549 after deletion and 0.826256 after the
+	wrong-term substitution. All conditions have 14 blocks. This coverage
+	change helps lift both corrupted aggregates above the intact aggregate;
+	changing the scoring encoder does not repair the frozen alignments.
+- **Large drops are not pure terminology effects.** Case 07's deletion
+	changes the alignment denominator, as in the original analysis. Its
+	0.093796 drop materially influences the new mean deletion boost.
+- **This is not a long-context stress test.** The largest matched BGE-M3
+	scoring input is only 166 tokens including special tokens. The original
+	XLM-R run also excluded no blocks. The observed comparison changes the
+	scoring encoder on identical per-condition blocks; it does not demonstrate
+	an advantage from raising the scoring limit from 512 to 8192 tokens.
+
+**Recommendation:** retain the five metrics as complementary diagnostics.
+The new aligned BGE-M3 metric is promising for this controlled term-edit
+ordering, but it does not improve the basic detection count or eliminate
+alignment failures. Inspect coverage whenever an edited candidate improves.
+Do not treat any high score as proof of terminology correctness.
+
+### Reproduction And Runtime
+
+The extension requires the original frozen result directory and the saved
+prediction files at the paths recorded in its manifest. These generated
+artifacts are local-only and are not included in a fresh checkout. Preserve
+them before running the command below; it intentionally fails rather than
+substituting new inputs or overwriting the original four-metric run.
+The published tables contain all 150 scalar scores, but do not replace the
+raw text and block audits needed for independent inference reproduction.
+
+Run only the extension with:
+
+```powershell
+uv run --no-sync python scripts/run_multilingual_metric_ablation.py --fifth-only
+```
+
+This mode checks the frozen prediction hashes and original source/term
+provenance, rebuilds and verifies the 30 variants, strips old block scores
+and exclusions, and applies the production scorer to the exact saved
+reference/candidate blocks. It intentionally does not rerun SentAlign.
+The original manifest's old preset hash remains untouched; the extension
+records the current preset hash, full scoring configuration, local model
+revision, package versions, prior artifact hashes and per-block audits.
+The BGE-M3 revision is checked against the original alignment encoder.
+
+Local evidence is stored alongside the original results under
+`reports/multilingual_metric_ablation_10/`: the new raw file is
+`term_ablation_sentalign_bge_m3_bertscore.json`; the separate combined
+outputs are `comparison_five_metrics.json` and `comparison_five_metrics.md`.
+Existing caches are reused only after input/configuration/provenance checks.
+
+The fifth scoring stage took **90.51 seconds** on CPU with four Torch threads
+and seed 42, including the first lazy model load inside the case loop. This
+excludes alignment and report/audit overhead. It is not a fair end-to-end
+speed comparison with the earlier runs, which had different cache states
+and alignment costs. No paid models or new translations were used.
+
+### Publication Validation
+
+The affected evaluation, configuration, pipeline and research-runner tests
+were checked before publication. Six pre-existing COMET cases are excluded
+from this gate: four tests expect older gap/over-budget defaults, and two
+parameterized preset tests reference removed standalone configurations.
+Those same failures were previously reproduced on the committed baseline;
+this change does not fix them or claim that the full suite is green.
+The new metric's boundary, preset, injection and real tiny-encoder tests
+are included. The runner tests cover frozen inputs, cache safeguards,
+missing/nonfinite scores and report evidence links. Ruff and editor
+diagnostics are also checked for the changed Python files.
+
+---
+
+## Original Four-Metric Study
+
+The remaining sections retain the original four-metric scores and analysis.
+Their four-metric counts describe that original run; the five-metric update
+above is the current combined comparison. The linked preset now selects all
+five metrics, so use `--fifth-only` to reproduce just the extension.
 
 ## Main Finding
 

@@ -13,6 +13,7 @@ from chem_machine_translation.config import DEFAULT_MODEL
 from chem_machine_translation.evaluation.aligned_bertscore import (
     BertScoreConfig,
     LongContextBertScoreConfig,
+    SentAlignBgeM3BertScoreConfig,
 )
 from chem_machine_translation.evaluation.aligned_comet import (
     AlignedCometConfig,
@@ -77,6 +78,9 @@ class EvaluationRunConfig:
     bertscore_batch_size: int = 8
     bertscore_device: str | None = None
     sentalign_bertscore: BertScoreConfig = field(default_factory=BertScoreConfig)
+    sentalign_bge_m3_bertscore: SentAlignBgeM3BertScoreConfig = field(
+        default_factory=SentAlignBgeM3BertScoreConfig
+    )
     long_context_bertscore: LongContextBertScoreConfig = field(
         default_factory=LongContextBertScoreConfig
     )
@@ -214,6 +218,9 @@ def evaluation_config_from_mapping(
         bertscore_batch_size=int(payload.get("bertscore_batch_size") or 8),
         bertscore_device=optional_string(payload.get("bertscore_device")),
         sentalign_bertscore=BertScoreConfig(**dict(payload.get("sentalign_bertscore") or {})),
+        sentalign_bge_m3_bertscore=SentAlignBgeM3BertScoreConfig(**dict(
+            payload.get("sentalign_bge_m3_bertscore") or {}
+        )),
         long_context_bertscore=LongContextBertScoreConfig(**dict(
             payload.get("long_context_bertscore") or {}
         )),

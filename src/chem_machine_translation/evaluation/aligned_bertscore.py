@@ -40,6 +40,11 @@ class LongContextBertScoreConfig(BertScoreConfig):
     exclude_overlong_blocks: bool = False
 
 
+@dataclass(frozen=True)
+class SentAlignBgeM3BertScoreConfig(LongContextBertScoreConfig):
+    exclude_overlong_blocks: bool = True
+
+
 class TokenCheckedBertScoreScorer:
     def __init__(self, config: BertScoreConfig, *, backend=None):
         self.config = config

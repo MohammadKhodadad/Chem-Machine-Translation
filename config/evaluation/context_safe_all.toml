@@ -11,6 +11,7 @@ metrics = [
   "reference_assignment_comet",
   "sentalign_comet",
   "sentalign_bertscore",
+  "sentalign_bge_m3_bertscore",
   "long_context_bertscore",
   "long_context_term_bertscore_recall",
 ]
@@ -50,6 +51,15 @@ num_layers = 17
 batch_size = 8
 device = "cpu"
 max_input_tokens = 512
+exclude_overlong_blocks = true
+null_score = 0.0
+
+[sentalign_bge_m3_bertscore]
+model_name = "BAAI/bge-m3"
+num_layers = 24
+batch_size = 1
+device = "cpu"
+max_input_tokens = 8192
 exclude_overlong_blocks = true
 null_score = 0.0
 

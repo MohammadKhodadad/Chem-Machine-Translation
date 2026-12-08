@@ -24,6 +24,11 @@ def test_load_standard_experiment_config() -> None:
         "variant_aware_terminology_success_rate",
         "target_term_coverage",
         "variant_aware_target_term_coverage",
+        "sentalign_bertscore",
+        "sentalign_bge_m3_bertscore",
+        "long_context_bertscore",
+        "long_context_term_bertscore_recall",
+        "sentalign_comet",
     )
 
 

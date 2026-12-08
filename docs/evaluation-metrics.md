@@ -7,10 +7,10 @@ The default requires downloaded BERTScore, COMET, COMETKiwi, and XCOMET models, 
 terms where applicable, and an OpenAI-compatible API configuration for `fsp_mqm`; it incurs one
 judge request per evaluated row.
 
-There are three bundled evaluation presets: [four main metrics](../config/evaluation/document_metrics.toml),
+There are three bundled evaluation presets: [five main metrics](../config/evaluation/document_metrics.toml),
 [all context-checked metrics](../config/evaluation/context_safe_all.toml), and
-[cheap checks](../config/evaluation/cheap.toml). Prefer an explicit preset rather than the bare CLI
-default. The cheap preset needs no model downloads or LLM judge calls.
+[lexical checks plus the five](../config/evaluation/cheap.toml). Prefer an explicit preset rather than the bare CLI
+default. The legacy cheap preset now requires neural models, but no LLM judge calls.
 
 The metric registry and dispatch live in
 [metrics.py](../src/chem_machine_translation/evaluation/metrics.py).
@@ -72,6 +72,9 @@ Implemented in code:
   recall; it is not whole-text embedding cosine similarity.
 - `sentalign_bertscore`: source-free SentAlign reference/candidate pairing followed by token-checked
   XLM-R-large BERTScore, explicit gaps and equal-block aggregation. Opt-in only.
+- `sentalign_bge_m3_bertscore`: the same source-free SentAlign block protocol with
+  BGE-M3 layer-24 BERTScore and an 8192-token scoring budget per side. Retains longer
+  scoring blocks without replacing the XLM-R-large variant. Custom encoder variant.
 - `long_context_bertscore`: source-free whole-document BERTScore-style token matching with
   BGE-M3, layer 24 and an 8192-token budget. Custom encoder variant, not calibrated standard
   XLM-R BERTScore. No sentence alignment. Opt-in only.
@@ -113,6 +116,7 @@ Implemented in code:
 | chrF2++ | `chrf2++` | prediction, reference | Yes |
 | BERTScore | `bertscore` | prediction, reference | Full default |
 | SentAlign BERTScore | `sentalign_bertscore` | prediction, reference, target language; SentAlign extra | Optional |
+| SentAlign BGE-M3 BERTScore | `sentalign_bge_m3_bertscore` | prediction, reference, target language; SentAlign extra | All three presets |
 | Long-context BERTScore | `long_context_bertscore` | prediction, reference | Optional |
 | BLEURT | `bleurt` | prediction, reference, local checkpoint | Optional |
 | Term BERTScore recall | `term_bertscore_recall` | prediction, reference, manifest terminology | Full default |
@@ -134,12 +138,12 @@ filtering. Reports should retain their applicable-row count when comparing syste
 
 ### One Evaluation Configuration
 
-The [main document preset](../config/evaluation/document_metrics.toml) selects exactly four metrics:
-`sentalign_comet`, `sentalign_bertscore`, `long_context_bertscore`, and
+The [main document preset](../config/evaluation/document_metrics.toml) selects exactly five metrics:
+`sentalign_comet`, `sentalign_bertscore`, `sentalign_bge_m3_bertscore`, `long_context_bertscore`, and
 `long_context_term_bertscore_recall`. See the [short usage guide](document-metrics-quickstart.md)
 for inputs, saved-prediction scoring and language coverage. Global metric defaults are unchanged.
 For a broad rerun without unchecked whole-record neural scoring, use
-[context_safe_all.toml](../config/evaluation/context_safe_all.toml): 13 metrics including the four,
+[context_safe_all.toml](../config/evaluation/context_safe_all.toml): 14 metrics including the five,
 checked Reference Assignment COMET, lexical metrics and terminology coverage/success rates.
 It omits unchecked whole-record BERTScore/COMET-family/BLEURT paths, the duplicate `aligned_comet`
 alias and the optional paid MQM judge.
@@ -152,7 +156,7 @@ uv run --no-sync python scripts/evaluate_parallel_manifest.py `
   --evaluation-config config/evaluation/context_safe_all.toml --overwrite-scores
 ```
 
-Use the four-only preset in the same command to run just the four. The overwrite flag forces
+Use the five-only preset in the same command to run just the five. The overwrite flag forces
 recomputation; without it an existing output is reused. For new translations and scoring:
 
 ```powershell
@@ -170,7 +174,8 @@ available and override their tables. Experiment configurations can reference the
 `[evaluation] config = "config/evaluation/document_metrics.toml"`.
 
 SentAlign-based BERTScore reuses the alignment settings in `[sentalign_comet]`; it does not use
-COMET scoring or require source text. Its scorer settings live in `[sentalign_bertscore]`.
+COMET scoring or require source text. XLM-R-large settings live in `[sentalign_bertscore]`;
+BGE-M3 aligned scoring uses `[sentalign_bge_m3_bertscore]` with an 8192-token limit.
 Whole-document scorer settings live in `[long_context_bertscore]`; long-context term recall uses
 `[long_context_term_bertscore]`. Neither term-recall variant uses SentAlign. Identical whole-document
 and term long-context settings share one lazy BGE-M3 scorer within a run.
@@ -257,8 +262,13 @@ The seven translations come from five underlying documents in these saved report
 | Saved translation report | Selected records | Directions |
 | --- | --- | --- |
 | [Verified Google Patents](../reports/google-patents-multidirectional-60-gpt-5.4-mini-all-metrics-verified.jsonl) | 3 | en-de, de-en, en-fr |
-| [Eurolex](../reports/eurolex-source-pairs-10-gpt-5.4-mini.jsonl) | 3 | de-en, de-fr, en-de |
-| [Earlier Google Patents](../reports/google-patents-source-pairs-10-gpt-5.4-mini.jsonl) | 1 | en-zh |
+| Eurolex (local-only) | 3 | de-en, de-fr, en-de |
+| Earlier Google Patents (local-only) | 1 | en-zh |
+
+The local-only source filenames are
+`reports/eurolex-source-pairs-10-gpt-5.4-mini.jsonl` and
+`reports/google-patents-source-pairs-10-gpt-5.4-mini.jsonl`; they are not
+included in a fresh checkout.
 
 Each pair uses `predicted_translation` and `ground_truth_translation`; the original
 `source_text` is context only. Selection takes the first eligible record per target
@@ -274,8 +284,9 @@ Their percentages therefore do not establish that Stanza halves translation erro
 or improves general alignment accuracy.
 
 See the archived [full paired texts](archive/evaluation/sentalign-generated-reference-review.md),
-[link-by-link analysis](archive/evaluation/sentalign-generated-reference-analysis.md), and
-[saved results with report lines, hashes and offsets](../reports/real_document_metrics/sentalign_generated_reference_20261202.json).
+[link-by-link analysis](archive/evaluation/sentalign-generated-reference-analysis.md), and the
+local-only saved results with report lines, hashes and offsets at
+`reports/real_document_metrics/sentalign_generated_reference_20261202.json`.
 The separate [SentAlign-COMET guide](sentalign-comet-guide.md) explains the algorithm,
 imports, configuration, and alignment-only versus full-scoring usage.
 
