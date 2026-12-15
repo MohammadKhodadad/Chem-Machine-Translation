@@ -36,7 +36,11 @@ versions: <strong>kept</strong>, <strong>removed</strong> and <strong>wrong</str
 <p><a href="#overall-performance">Results</a> · <a href="#average-scores-and-boost">Average scores</a> ·
 <a href="#all-case-scores">Case scores</a> · <a href="#raw-evidence-and-reproduction">Reproduction</a></p>
 <h2 id="main-finding">Main Finding</h2>
-<p><strong>Whole-document BGE-M3 F1 was the most consistent on the basic kept-versus-corrupted comparisons in this small test: 19/20 checks passed, versus 18/20 for each other metric.</strong> This is a one-comparison lead, not evidence of statistical superiority or general translation-quality accuracy.</p>
+<p><strong>Whole-document BGE-M3 BERTScore F1 was the most consistent on the basic kept-versus-corrupted comparisons in this small test: 19/20 checks passed, versus 18/20 for each other metric.</strong> This is a one-comparison lead, not evidence of statistical superiority or general translation-quality accuracy.</p>
+<p>This is a BERTScore variant: BGE-M3 supplies the token embeddings, and F1
+is the primary score. The configuration ID is <code>long_context_bertscore</code>.
+The evaluation set contains four BERTScore variants and SentAlign-COMET;
+see the <a href="document-metrics-quickstart.md">five-metric usage guide</a>.</p>
 <p>All five metrics sometimes fail. Term-focused BGE-M3 recall increases after deleting the selected term in two cases. All three SentAlign metrics score both corrupted Spanish candidates above the intact candidate in case 08. The block audits show that this reversal involves changed alignment and gap penalties, not over-budget exclusions.</p>
 <p>Use the metrics together: whole-document BGE-M3 is a useful global check, term recall provides additional evidence, and SentAlign scores need their block coverage checked when an edit improves the score. A high score is not proof that terminology was preserved.</p>
 <h2 id="experiment">Experiment</h2>
@@ -61,7 +65,7 @@ versions: <strong>kept</strong>, <strong>removed</strong> and <strong>wrong</str
 <tbody>
 <tr>
 <td><code>long_context_bertscore</code></td>
-<td>Full candidate against full reference; document F1, without sentence alignment</td>
+<td>Full candidate against full reference; whole-document BERTScore F1, without sentence alignment</td>
 <td>BGE-M3, layer 24; 8192 tokens per input</td>
 </tr>
 <tr>
@@ -109,7 +113,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>9/10</td>
 <td>10/10</td>
 <td>19/20 (95%)</td>
@@ -166,7 +170,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.965677</td>
 <td>0.961405</td>
 <td>0.952697</td>
@@ -211,7 +215,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>+0.004272</td>
 <td>+0.4467%</td>
 <td>+0.012980</td>
@@ -258,7 +262,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>+0.003153</td>
 <td>+0.012337</td>
 </tr>
@@ -299,7 +303,7 @@ limit over a 512-token limit.</p>
 <thead>
 <tr>
 <th>Target language</th>
-<th>Whole-document BGE-M3</th>
+<th>Whole-document BGE-M3 BERTScore</th>
 <th>Refined-term BGE-M3 recall</th>
 <th>SentAlign + XLM-R</th>
 <th>SentAlign + BGE-M3</th>
@@ -421,7 +425,7 @@ limit over a 512-token limit.</p>
 <li>Case 05, German to Portuguese, deletes <strong>maioria das partes</strong>: all-term recall increases from <strong>0.803373 to 0.806870</strong>.</li>
 </ul>
 <p>The reference-term query is unchanged. These are real non-monotonic responses of the registered all-term metric, not missing evaluations. They demonstrate that semantic token recall over the complete term query is not a literal or occurrence-level preservation check. The aggregate alone does not identify which token matches caused the increases; a causal token-level diagnosis would require inspecting those traces separately.</p>
-<h3 id="whole-document-f1-one-deletion-improves-the-score">Whole-Document F1: One Deletion Improves The Score</h3>
+<h3 id="whole-document-bertscore-f1-one-deletion-improves-the-score">Whole-Document BERTScore F1: One Deletion Improves The Score</h3>
 <p>Case 10, German to Portuguese, deletes <strong>Secretário-geral do Conselho da Europa</strong>. Whole-document F1 increases slightly, from <strong>0.968114 to 0.968819</strong>. Its global similarity does not guarantee a penalty for every important omission. This metric passes every wrong-replacement comparison but is still unsuitable as a stand-alone terminology verifier.</p>
 <h3 id="large-drops-can-include-gap-effects">Large Drops Can Include Gap Effects</h3>
 <p>In English case 07, deleting <strong>European Economic Community</strong> changes each SentAlign metric from 11 matched blocks and no gaps to 11 matched blocks plus one zero-valued addition, across 12 blocks. XLM-R BERTScore drops from <strong>0.971434 to 0.884543</strong>, BGE-M3 BERTScore from <strong>0.980765 to 0.886968</strong>, and COMET from <strong>0.889697 to 0.783371</strong>. These changes include an additional gap penalty and a changed denominator, so their size is not a pure measure of term sensitivity.</p>
@@ -482,7 +486,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.944299</td>
 <td>0.941022</td>
 <td>0.937371</td>
@@ -526,7 +530,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.984536</td>
 <td>0.983171</td>
 <td>0.980532</td>
@@ -570,7 +574,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.958661</td>
 <td>0.946231</td>
 <td>0.930206</td>
@@ -614,7 +618,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.951957</td>
 <td>0.950473</td>
 <td>0.949308</td>
@@ -658,7 +662,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.957831</td>
 <td>0.953500</td>
 <td>0.955990</td>
@@ -702,7 +706,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.965683</td>
 <td>0.959250</td>
 <td>0.948546</td>
@@ -746,7 +750,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.979044</td>
 <td>0.976014</td>
 <td>0.960283</td>
@@ -790,7 +794,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.975015</td>
 <td>0.972671</td>
 <td>0.952585</td>
@@ -834,7 +838,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.971633</td>
 <td>0.962901</td>
 <td>0.951572</td>
@@ -878,7 +882,7 @@ limit over a 512-token limit.</p>
 </thead>
 <tbody>
 <tr>
-<td>Whole-document BGE-M3 F1</td>
+<td>Whole-document BGE-M3 BERTScore F1</td>
 <td>0.968114</td>
 <td>0.968819</td>
 <td>0.960577</td>

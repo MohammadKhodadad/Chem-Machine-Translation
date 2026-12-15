@@ -3,6 +3,12 @@
 The [main preset](../config/evaluation/document_metrics.toml) selects exactly these
 five metrics. Other metrics remain available but are not selected by this preset.
 
+The set contains four BERTScore variants and SentAlign-COMET. In particular,
+`long_context_bertscore` is **whole-document BGE-M3 BERTScore F1**: it uses
+the BERTScore token-matching algorithm with BGE-M3 as its encoder, not pooled
+document-vector cosine similarity. Its custom encoder scores are not
+interchangeable with standard XLM-R BERTScore.
+
 For measured term-edit evidence on actual saved candidates, see the
 [five-metric multilingual comparison](multilingual-four-metric-performance.md),
 including all scores, average boosts, coverage audits and limitations.
@@ -39,7 +45,7 @@ These are selection decisions, not a claim that the excluded metrics are always 
 | `sentalign_comet` | SentAlign aligns reference/source and reference/candidate, then reference-span closure forms consistent source/reference/candidate triplets. Complete triplets receive COMET scores; gap blocks receive zero. | BGE-M3/CLS alignment; `Unbabel/wmt22-comet-da` scoring; configured 510 tokens per scoring input. |
 | `sentalign_bertscore` | SentAlign pairs reference/candidate spans, then averages pair F1 with zero-valued gap blocks. No source required. | BGE-M3/CLS alignment; **XLM-R-large**, layer 17, scoring; 512 tokens per scoring input. |
 | `sentalign_bge_m3_bertscore` | Same SentAlign pairing and retained equal-block F1 protocol, with BGE-M3 token scoring. No source required. | BGE-M3/CLS alignment; **BGE-M3**, layer 24, scoring; 8192 tokens per scoring input. |
-| `long_context_bertscore` | Whole reference/candidate token matching; reports F1, precision and recall. No sentence alignment or source required. | **BGE-M3**, layer 24; 8192 tokens per input. |
+| `long_context_bertscore` | Whole-document BGE-M3 BERTScore; reports F1, precision and recall. No sentence alignment or source required. | **BGE-M3**, layer 24; 8192 tokens per input. |
 | `long_context_term_bertscore_recall` | Token recall from selected reference-present terms against the full candidate. No sentence alignment or source required. | **BGE-M3**, layer 24; 8192 tokens per input. |
 
 Budgets include special tokens and cannot exceed actual model capacity. All scores

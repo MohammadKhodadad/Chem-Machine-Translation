@@ -1,5 +1,9 @@
 # Document BERTScore Metrics
 
+The [five-metric usage guide](document-metrics-quickstart.md) covers the full
+evaluation set: four BERTScore variants and SentAlign-COMET. This document
+explains the four BERTScore variants; COMET is not a BERTScore metric.
+
 These metrics use only the generated candidate C and target-language reference T;
 term recall additionally requires manifest terminology.
 Neither requires original source S. They use contextual token matching to compute
@@ -47,6 +51,9 @@ reported aggregate precision and recall. This is a custom document aggregation.
 A long merged passage has the same block weight as a short one.
 
 The whole-document variant has one block and no sentence segmentation or SentAlign.
+Its full display name is **whole-document BGE-M3 BERTScore F1** and its metric
+ID remains `long_context_bertscore`. BGE-M3 names the scoring encoder;
+BERTScore names the token-matching method, and F1 names the primary result.
 An empty candidate with a nonempty reference receives a zero gap score by default;
 an empty reference is rejected. Whitespace-only candidates are treated as empty.
 
